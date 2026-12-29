@@ -248,3 +248,54 @@ exec()
 assert(visible('D-T') and not visible('Battery') and not visible('Laser') and not visible('Charger'))
 """)
 print('PASS: armed display and remote shortcuts follow enabled functions')
+lua.execute("""
+assert(not visible('[ FIRE ]'))
+local cfg=textutils.unserialize(disk['/fusion-rtu.cfg'])
+cfg.dt=nil;cfg.amp='amplifier_1';cfg.wired='left';cfg.laser='back'
+cfg.low,cfg.high,cfg.reserve=1200,1250,0
+local old=peripheral.call
+local mode,shots='HIGH',0
+peripheral.call=function(n,m,target,method,arg)
+ if m=='callRemote' then
+  if method=='getRedstoneMode' then return mode end
+  if method=='getDelay' then return 0 end
+  if method=='getMinThreshold' then return 1000000000 end
+  if method=='getMaxThreshold' then return 5000000000 end
+  if method=='setRedstoneMode' then mode=arg;return end
+ end
+ return old(n,m,target,method,arg)
+end
+function sleep(t)
+ assert(t==0.1 and mode=='DISABLED')
+ shots=shots+1
+ amp=0
+end
+local function click() return 'mouse_click',1,5,14 end
+local function confirm() return 'mouse_click',1,25,14 end
+local function done() return 'terminate' end
+amp=1250000000
+cfg.armed=false
+events={click,confirm,done}
+exec()
+assert(shots==0 and visible('Disarmed'))
+cfg.armed=true
+events={click,click,confirm,done}
+exec()
+assert(shots==0 and visible('Cancelled'))
+events={click,function() now=now+9;return confirm() end,done}
+exec()
+assert(shots==0 and visible('expired'))
+events={click,function() amp=10; return confirm() end,done}
+exec()
+assert(shots==0 and visible('Below charge'))
+amp=1250000000
+events={click,function() assert(visible('CONFIRM FIRE') and shots==0);return confirm() end,confirm,done}
+exec()
+assert(shots==1 and mode=='HIGH' and visible('Discharge detected'),lastPrint)
+amp=1250000000
+function sleep() error('Terminated',0) end
+events={click,confirm}
+exec()
+assert(mode=='HIGH' and lastPrint=='Cancelled.')
+""")
+print('PASS: wired fire confirmation, cancel, expiry, disarmed, lost charge, single discharge and interruption')

@@ -55,7 +55,7 @@ If the flat Wired Modem will not attach to the Laser Amplifier, craft the modem 
 - For direct wiring place a redstone-sensitive Universal Cable against the selected laser side and the final D-T Pressurized Tube against a different side. Each new output defaults to HIGH = OFF. This sends redstone to block flow and removes redstone to enable flow. No external inverter is needed. With an existing external inverter choose HIGH = ON instead. Legacy settings retain HIGH = ON until changed.
 - **Physical power loss can reopen a direct line.** The computer can request HIGH on a handled stop but cannot maintain it when shut down. Keep the line isolated during installation. A physical interlock is needed if the pipe must stay closed during computer power loss.
 - For a bank of lasers, gate the common feed. Stored energy in cables and lasers can keep the beam running. Minimize storage past the gate. If necessary gate each branch or change the cutoff to allow for overshoot. Never switch power to the RTU or its telemetry network with that same output.
-- Leave the amplifier's own firing control independently inhibited. Set it to require a separate redstone signal and keep that line LOW. Do not let the cable control power the amplifier. The program does not change fire thresholds or fire the laser. Test with the beam path isolated from the reactor.
+- For manual firing, keep the amplifier isolated from incoming redstone and set its redstone control to HIGH before charging. Keep the cable control separate from the amplifier. See the manual firing procedure below.
 - The D-T output only requests flow. There is no valve position feedback, ignition check, fuel sensor or reactor protection in this first module. Leave it disabled until the separate feeds and valve wiring are verified.
 
 ## Commissioning
@@ -76,3 +76,14 @@ If the flat Wired Modem will not attach to the Laser Amplifier, craft the modem 
 - Loss of either energy reading drops both permits. After recovery local AUTO can resume. If the main computer stops responding but the Ender Modem is present, local charging continues. Removing the Ender Modem stops the RTU and drops both permits. Reconnect it and restart manually. No D-T permit survives a restart. A local charger hold persists at /fusion-hold until AUTO is received.
 - Main keys are H to hold charging, A for AUTO, Shift+O to request D-T open continuously, C to close. H only affects charging. C only affects D-T. Commands are sent on the next heartbeat, normally within two seconds. If open is desired, the client renews it until C, loss of contact or exit. Stop the client to stop renewals. A still-running client may renew after a brief RTU fault. This is not a hardwired emergency stop.
 - D-T times out after six game seconds without renewal, checked on the half-second control cycle. Ctrl+T releases both outputs on the RTU. Frozen computers, stalled events or unloaded chunks cannot be relied on to run cleanup. Use a physical override or external watchdog if that matters.
+
+## Manual firing over the wired modem
+
+Only the local RTU running screen offers FIRE, and only with automatic laser charging configured. The commissioning client cannot issue a fire command. No additional redstone side is required.
+
+1. With the charging line stopped, set the amplifier to Public security, redstone control HIGH, zero delay and no incoming redstone. For the default 1,250 MJ charge target use a 1,250 MJ minimum (500 MFE) and a maximum at least as large as the stored energy. The maximum setting governs how much can be discharged. The RTU leaves both thresholds alone.
+2. Check the beam path, reactor fuel and filled Hohlraum yourself. The RTU cannot verify those conditions. Test with the reactor and beam path under observation.
+3. Arm and run the RTU. Click FIRE and then CONFIRM FIRE within eight seconds. Clicking CANCEL or waiting cancels. Charge, mode and thresholds are checked again at confirmation.
+4. The RTU briefly changes amplifier redstone mode to DISABLED (ignore redstone) for 0.1 seconds and restores HIGH. It checks for a drop of at least 1 GJ. This indicates discharge, not confirmed ignition. Check the reactor itself.
+
+This is a timed mode change, not an atomic single-shot API. A disconnect or computer shutdown during that interval can leave redstone control disabled. Stop the laser supply and verify HIGH manually before recharging if the operation is interrupted. Never feed an unrelated redstone signal into the amplifier in HIGH mode.

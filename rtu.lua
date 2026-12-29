@@ -454,12 +454,51 @@ local function display(c,s,remote)
   add(remote and (#controls>0 and table.concat(controls,"  ") or "Monitoring only") or "Ctrl+T to stop")
   screen(lines)
 end
+-- Local manual command only. The amplifier has no single-shot API.
+local function ampCall(c,method,...)
+  return peripheral.call(c.wired,"callRemote",c.amp,method,...)
+end
+local function fireCheck(c,s)
+  if not c.armed then return "Disarmed" end
+  if not s.ampJ then return "Sensor fault" end
+  if s.laserEnable or s.ampJ<c.high*1e6 then return "Below charge target" end
+  if s.ampJ<1000000000 then return "Need at least 1000 MJ" end
+  if tostring(ampCall(c,"getRedstoneMode")):upper()~="HIGH" then return "Set amplifier redstone to HIGH" end
+  if ampCall(c,"getDelay")~=0 then return "Set amplifier delay to 0" end
+  local lo,hi=ampCall(c,"getMinThreshold"),ampCall(c,"getMaxThreshold")
+  if lo<1000000000 or lo>s.ampJ then return "Check min threshold (1000 MJ or more)" end
+  if hi<c.high*1e6 or hi<1000000000 or s.ampJ-hi>=lo then return "Raise amplifier max threshold" end
+end
+local function firePanel(confirm,note)
+  local function button(x,label,color)
+    term.setCursorPos(x,14)
+    term.setBackgroundColor(color)
+    term.setTextColor(colors.white)
+    term.write(label)
+  end
+  if confirm then
+    button(2,"[ CANCEL ]",colors.gray)
+    button(22,"[ CONFIRM FIRE ]",colors.red)
+  else
+    button(2,"[ FIRE ]",colors.red)
+  end
+  term.setBackgroundColor(colors.black)
+  term.setCursorPos(2,16)
+  term.setTextColor(colors.yellow)
+  term.write(confirm and "Check fuel, Hohlraum and beam. 8s to confirm." or note)
+  term.setTextColor(colors.white)
+end
 local function run(c)
   local boot=tostring(os.epoch("utc")).."-"..os.getComputerID()
   local seq,challenge,expires=0,nil,0
   local charge,blocked,off=false,false,fs.exists("/fusion-hold")
   local lease,lastMain=0,-100
   local s,link={},false
+  local confirm,notice=nil,"Manual firing via wired modem"
+  local function draw()
+    display(c,s)
+    if c.laser then firePanel(confirm,notice) end
+  end
   local function update()
     requireEnder(c.modem)
     local ok,v=pcall(sample,c)
@@ -487,6 +526,43 @@ local function run(c)
     s.laserSide,s.dtSide=c.laser,c.dt
     s.laserInverted,s.dtInverted=c.laserInvert==true,c.dtInvert==true
   end
+  local function fireClick(x)
+    local second=confirm and x>=22 and x<=37
+    if confirm and x>=2 and x<=11 then
+      confirm,notice=nil,"Cancelled"
+      return
+    end
+    if not second and (confirm or x<2 or x>9) then return end
+    update()
+    local ok,reason=pcall(fireCheck,c,s)
+    if not ok or reason then
+      confirm,notice=nil,ok and reason or "Check wired modem and amplifier access"
+      return
+    end
+    if not second then confirm=os.clock()+8;return end
+    local deadline=confirm
+    confirm=nil
+    if os.clock()>=deadline then notice="Confirmation expired";return end
+    local before=s.ampJ
+    local fired,err=pcall(function()
+      ampCall(c,"setRedstoneMode","DISABLED")
+      sleep(0.1)
+    end)
+    -- Always try to restore, even after a disconnect or Ctrl+T.
+    local restored=pcall(function()
+      ampCall(c,"setRedstoneMode","HIGH")
+      assert(tostring(ampCall(c,"getRedstoneMode")):upper()=="HIGH")
+    end)
+    if not restored then
+      error("Verify amplifier HIGH manually before restart.",0)
+    end
+    if not fired and tostring(err):find("Terminated",1,true) then error("Terminated",0) end
+    update()
+    if not fired then notice="Command failed. Check Public security."
+    elseif not s.ampJ then notice="Shot unverified. Check amplifier."
+    elseif before-s.ampJ>=1000000000 then notice="Discharge detected. Check reactor ignition."
+    else notice="No full discharge detected. Check amplifier." end
+  end
   local function heartbeat()
     seq=seq+1
     challenge=boot.."-"..seq
@@ -496,6 +572,7 @@ local function run(c)
   end
   update()
   heartbeat()
+  draw()
   local nextBeat=os.clock()+2
   local timer=os.startTimer(0.5)
   while true do
@@ -510,10 +587,18 @@ local function run(c)
         heartbeat()
         nextBeat=os.clock()+2
       end
-      display(c,s)
+      if confirm and (os.clock()>=confirm or not s.ampJ or s.ampJ<c.high*1e6) then
+        confirm,notice=nil,"Confirmation expired or charge lost"
+      end
+      draw()
       timer=os.startTimer(0.5)
+    elseif ev=="mouse_click" and side==1 and reply==14 and c.laser then
+      fireClick(ch)
+      draw()
     elseif ev=="peripheral_detach" then
+      confirm,notice=nil,"Device disconnected. Check wiring."
       update()
+      draw()
     elseif ev=="modem_message" then
       local p=receive(c,side,ch,msg)
       if p and p.kind=="command" and challenge and p.token==challenge and os.clock()<expires then
@@ -648,7 +733,7 @@ local function dispatch()
     if mode=="arm" then
       sample(c)
       print("Verify configured OFF levels with rtu test.")
-      print("Keep amplifier firing separately inhibited.")
+      if c.laser then print("Amplifier: HIGH, no redstone input.") end
       assert(ask("Type ARM to confirm")=="ARM","Cancelled")
     end
     c.armed=mode=="arm"

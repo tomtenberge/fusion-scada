@@ -10,7 +10,7 @@ Each reactor has its own headless Advanced Computer. A system ID groups the inst
 
 | Component | Available now | Planned |
 | --- | --- | --- |
-| Reactor RTU | Amplifier and battery readings, laser charging, optional D-T valve commands | Plasma monitoring, injection control and ignition interlocks |
+| Reactor RTU | Amplifier and battery readings, laser charging, [confirmed manual firing](docs/rtu.md#manual-firing-over-the-wired-modem), optional D-T valve commands | Plasma monitoring, injection control and ignition interlocks |
 | Central controller | Single-unit commissioning client, heartbeats and commands | Multi-reactor supervision, staging and manual overrides |
 | Fuel management | D-T permit timeout | Tank levels, flow estimates and remaining runtime |
 | Power management | Local battery reserve | Induction Matrix demand tracking and turbine monitoring |
