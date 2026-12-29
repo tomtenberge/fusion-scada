@@ -136,9 +136,30 @@ local function common()
 end
 local function validate(c)
   assert(validSide(c.laser) and (not c.dt or validSide(c.dt)),"Invalid output side")
-  assert(c.laser~=c.dt and c.modem~=c.laser and c.modem~=c.dt,"Use distinct sides")
+  assert(c.laser~=c.dt and c.modem~=c.laser and c.modem~=c.dt and c.wired~=c.laser and (not c.dt or c.wired~=c.dt),"Use distinct sides")
   assert(c.low and c.high and c.low>0 and c.low<c.high,"Bad charge thresholds")
   assert(c.reserve and c.reserve>=0 and c.reserve<95,"Invalid reserve")
+end
+local function outputSide(c,optional)
+  local choices={}
+  for _,side in ipairs(sides) do
+    if side~=c.modem and side~=c.wired and side~=c.laser and not peripheral.hasType(side,"modem") then
+      table.insert(choices,side)
+    end
+  end
+  if optional then table.insert(choices,"none") end
+  assert(#choices>0,"No redstone side available. Move a modem.")
+  local default=optional and "none" or "back"
+  if not optional then
+    default=choices[1]
+    for _,v in ipairs(choices) do if v=="back" then default=v end end
+  end
+  while true do
+    print("Choices: "..table.concat(choices,", "))
+    local side=ask(optional and "D-T enable side" or "Laser enable side",default):lower()
+    for _,v in ipairs(choices) do if v==side then return side end end
+    print("Invalid or reserved side. Try again.")
+  end
 end
 local function setup()
   local c=common()
@@ -149,15 +170,14 @@ local function setup()
   c.amp=choose("Laser Amplifier",dev.amp)
   c.cube=choose("Energy Cube",dev.cube)
   print("HIGH always means permit. Use external inverters.")
-  c.laser=ask("Laser enable side","back")
-  local dt=ask("D-T enable side or none","none")
+  c.laser=outputSide(c,false)
+  local dt=outputSide(c,true)
   if dt~="none" then c.dt=dt end
   c.low=tonumber(ask("Start charging below MJ","1200"))
   c.high=tonumber(ask("Stop at MJ","1250"))
   c.reserve=tonumber(ask("Cube reserve % (0 disables)","20"))
   c.armed=false
   validate(c)
-  assert(not peripheral.isPresent(c.laser) and (not c.dt or not peripheral.isPresent(c.dt)),"Use free sides for redstone")
   writefile(cfgfile,textutils.serialize(c))
   print("Saved DISARMED. Run rtu test, then rtu arm.")
 end

@@ -15,7 +15,7 @@ textutils={serialize=function(t) table.insert(tab,t);return tostring(#tab) end,u
 redstone={setOutput=function(n,b) outputs[n]=b end}
 radio=true
 peripheral={hasType=function(n,t) return t=='modem' and (n=='left' or (n=='top' and radio)) end,
- isPresent=function(n) return n=='left' or n=='top' end,
+ isPresent=function(n) return n=='left' or n=='top' or n=='back' end,
  call=function(n,m,chan,reply,msg)
  if m=='isWireless' then return n=='top' and radio end
  if n=='top' then
@@ -151,3 +151,12 @@ exec('setup')
 assert(lastPrint:find('Ender Modem required'))
 """)
 print('PASS: wired isolation, radio removal, missing Ender Modem, disarm offline and confirmation')
+
+lua.execute("""
+answers={'y','Island','R1','','test01','top','left','BACK','back','bad','none','','',''}
+exec('setup')
+local cfg=textutils.unserialize(disk['/fusion-rtu.cfg'])
+assert(lastPrint:find('Saved DISARMED') and cfg.laser=='back' and cfg.dt==nil)
+assert(#answers==0)
+""")
+print('PASS: non-modem on back, reserved and duplicate sides retry, optional D-T disabled')
