@@ -3,7 +3,7 @@
 [Project overview](../README.md) | [RTU guide](rtu.md)
 
 
-[`rtu.lua`](../rtu.lua) contains working send, receive and main functions. Use one unique system/unit pair per RTU. The transport is a CC modem with identical transmit and reply channel, default 42420. Use a separate channel per busy network if needed.
+[`rtu.lua`](../rtu.lua) contains working send, receive and main functions. Use one unique system/unit pair per RTU. The transport is a dedicated Ender Modem with identical transmit and reply channel, default 42420. Use a separate channel per busy network if needed.
 
 Each message is a table with body (the exact compact textutils.serialize string of the payload) and mac (lowercase hexadecimal HMAC-SHA256 of body). The HMAC key is the lowercase hexadecimal HMAC-SHA256 of 'fusion-rtu/v1/' followed by system, slash, unit, keyed with the passphrase. Use the exact transmitted bytes before parsing. Authentication does not encrypt telemetry. Use high entropy passphrases. Anyone with the key can send commands.
 

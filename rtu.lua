@@ -72,12 +72,28 @@ local function checkMAC(a,b)
   for i=1,#a do v=B.bor(v,xor(a:byte(i),b:byte(i))) end
   return v==0
 end
-local function devices()
-  local r={amp={},cube={},modem={}}
-  for _,n in ipairs(peripheral.getNames()) do
+local function modemType(side)
+  if not validSide(side) or not peripheral.hasType(side,"modem") then return end
+  local ok,wireless=pcall(peripheral.call,side,"isWireless")
+  if ok and type(wireless)=="boolean" then return wireless and "wireless" or "wired" end
+end
+local function modems()
+  local r={wired={},wireless={}}
+  for _,side in ipairs(sides) do
+    local kind=modemType(side)
+    if kind then table.insert(r[kind],side) end
+  end
+  return r
+end
+local function requireEnder(side)
+  assert(modemType(side)=="wireless","Ender Modem missing on "..tostring(side)..". Reconnect it and restart.")
+end
+local function devices(side)
+  assert(modemType(side)=="wired","Connect a wired modem for local equipment.")
+  local r={amp={},cube={}}
+  for _,n in ipairs(peripheral.call(side,"getNamesRemote")) do
     local m={}
-    for _,v in ipairs(peripheral.getMethods(n) or {}) do m[v]=true end
-    if validSide(n) and m.transmit and m.isWireless then table.insert(r.modem,n) end
+    for _,v in ipairs(peripheral.call(side,"getMethodsRemote",n) or {}) do m[v]=true end
     if m.getEnergy and m.getMaxEnergy then
       if m.getMaxThreshold and m.getDelay then table.insert(r.amp,n)
       elseif m.getChargeItem and m.getDischargeItem then table.insert(r.cube,n) end
@@ -105,6 +121,10 @@ local function ident(s)
 end
 local function common()
   local c={}
+  local radios=modems().wireless
+  assert(#radios>0,"Ender Modem missing. Attach one for SCADA communication.")
+  c.modem=choose("Ender Modem (wireless sides)",radios)
+  assert(ask("Ender Modem on "..c.modem.."? y/n","n"):lower()=="y","Ender Modem required. Check the selected side.")
   c.system=ident(ask("System ID","Island"))
   c.unit=ident(ask("Reactor ID","R1"))
   c.channel=tonumber(ask("Modem channel","42420"))
@@ -112,7 +132,6 @@ local function common()
   local pass=ask("Shared passphrase (6+ characters)",nil,true)
   assert(#pass>=6,"Passphrase must be at least 6 characters")
   c.key=hmac(pass,"fusion-rtu/v1/"..c.system.."/"..c.unit)
-  c.modem=choose("Local modem for SCADA traffic",devices().modem)
   return c
 end
 local function validate(c)
@@ -123,7 +142,10 @@ local function validate(c)
 end
 local function setup()
   local c=common()
-  local dev=devices()
+  local wired=modems().wired
+  assert(#wired>0,"Wired modem missing. Connect the local equipment network.")
+  c.wired=choose("Local equipment modem",wired)
+  local dev=devices(c.wired)
   c.amp=choose("Laser Amplifier",dev.amp)
   c.cube=choose("Energy Cube",dev.cube)
   print("HIGH always means permit. Use external inverters.")
@@ -144,8 +166,9 @@ local function outputs(c,l,d)
   if c.dt then redstone.setOutput(c.dt,d) end
 end
 local function sample(c)
+  assert(modemType(c.wired)=="wired","Local wired modem missing. Check "..c.wired..".")
   local function value(n,m)
-    local x=peripheral.call(n,m)
+    local x=peripheral.call(c.wired,"callRemote",n,m)
     assert(type(x)=="number" and x>=0 and x<1e18,"Bad energy reading")
     return x
   end
@@ -155,6 +178,7 @@ local function sample(c)
   return {ampJ=a,ampMaxJ=am,cubeJ=b,cubeMaxJ=bm}
 end
 local function send(c,p)
+  requireEnder(c.modem)
   p.version=1
   p.system,p.unit=c.system,c.unit
   local s=textutils.serialize(p,{compact=true})
@@ -192,6 +216,7 @@ local function run(c)
   local lease,lastMain=0,-100
   local s,link={},false
   local function update()
+    requireEnder(c.modem)
     local ok,v=pcall(sample,c)
     local now=os.clock()
     s=ok and v or {}
@@ -229,6 +254,9 @@ local function run(c)
   while true do
     local ev,side,ch,reply,msg=os.pullEventRaw()
     if ev=="terminate" then return end
+    if ev=="peripheral_detach" and side==c.modem then
+      error("Ender Modem disconnected. Reconnect and restart.",0)
+    end
     if ev=="timer" and side==timer then
       update()
       if os.clock()>=nextBeat then
@@ -238,7 +266,6 @@ local function run(c)
       display(c,s,"Ctrl+T to stop and release both outputs")
       timer=os.startTimer(0.5)
     elseif ev=="peripheral_detach" then
-      if side==c.modem then lease=0; link=false end
       update()
     elseif ev=="modem_message" then
       local p=receive(c,side,ch,msg)
@@ -273,6 +300,9 @@ local function main()
   while true do
     local ev,side,ch,reply,msg=os.pullEventRaw()
     if ev=="terminate" then return end
+    if ev=="peripheral_detach" and side==c.modem then
+      error("Ender Modem disconnected. Reconnect and restart.",0)
+    end
     if ev=="timer" and side==watchdog then
       pending,dt,token=nil,false,nil
       screen({"RTU OFFLINE","D-T renewal stopped. Check modem and pairing."})
@@ -309,7 +339,14 @@ local active
 local function dispatch()
   if mode=="main" then return main() end
   if mode=="scan" then
-    print(textutils.serialize(devices()))
+    local found=modems()
+    print("Wireless (verify Ender): "..table.concat(found.wireless,", "))
+    for _,side in ipairs(found.wired) do
+      print("Wired equipment on "..side)
+      print(textutils.serialize(devices(side)))
+    end
+    if #found.wired==0 then print("No wired equipment modem.") end
+    if #found.wireless==0 then print("Ender Modem missing.") end
     return
   end
   if mode=="selftest" then
@@ -336,8 +373,14 @@ local function dispatch()
   end
   stop(c)
   validate(c)
+  if mode~="disarm" then
+    assert(validSide(c.wired) and validSide(c.modem) and c.wired~=c.modem,
+      "Modem settings changed. Run rtu setup again.")
+    requireEnder(c.modem)
+  end
   if mode=="test" then
     print("Outputs OFF. Read-only peripheral check.")
+    print("Wired "..c.wired.." / Ender "..c.modem)
     print("Amplifier "..c.amp)
     print("Cube "..c.cube)
     print(textutils.serialize(sample(c)))

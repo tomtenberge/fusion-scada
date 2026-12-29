@@ -8,23 +8,36 @@ function write() end
 lastPrint=""
 function print(s) lastPrint=tostring(s) end
 function read() return table.remove(answers,1) end
-function config() answers={'Island','R1','','test01','back','right','','',''} end
+function config() answers={'y','Island','R1','','test01','back','right','','',''} end
 fs={exists=function(p) return disk[p]~=nil end,delete=function(p) disk[p]=nil end,open=function(p) return {write=function(s) disk[p]=s end, readAll=function() return disk[p] end,close=function() end} end}
 local tab={}
 textutils={serialize=function(t) table.insert(tab,t);return tostring(#tab) end,unserialize=function(s) return tab[tonumber(s)] end}
 redstone={setOutput=function(n,b) outputs[n]=b end}
-peripheral={getNames=function() return {'left','amplifier_1','cube_1'} end,isPresent=function(n) return n=='left' end,
- getMethods=function(n) if n=='left' then return {'transmit','isWireless'} elseif n=='cube_1' then return {'getEnergy','getMaxEnergy','getChargeItem','getDischargeItem'} else return {'getEnergy','getMaxEnergy','getDelay','getMaxThreshold'} end end,
+radio=true
+peripheral={hasType=function(n,t) return t=='modem' and (n=='left' or (n=='top' and radio)) end,
+ isPresent=function(n) return n=='left' or n=='top' end,
  call=function(n,m,chan,reply,msg)
- if n=='left' then if m=='transmit' then table.insert(packets,msg) end return true end
- if n=='cube_1' then return m=='getEnergy' and cube or 4096000000 end
+ if m=='isWireless' then return n=='top' and radio end
+ if n=='top' then
+   assert(radio and (m=='transmit' or m=='isOpen' or m=='open'))
+   if m=='transmit' then table.insert(packets,msg) end
+   return true
+ end
+ assert(n=='left','equipment polling escaped wired network')
+ if m=='getNamesRemote' then return {'amplifier_1','cube_1'} end
+ if m=='getMethodsRemote' then
+   if chan=='cube_1' then return {'getEnergy','getMaxEnergy','getChargeItem','getDischargeItem'} end
+   return {'getEnergy','getMaxEnergy','getDelay','getMaxThreshold'}
+ end
+ assert(m=='callRemote','SCADA traffic on equipment modem')
+ if chan=='cube_1' then return reply=='getEnergy' and cube or 4096000000 end
  if fail then error('missing') end
- return m=='getEnergy' and amp or 5000000000
+ return reply=='getEnergy' and amp or 5000000000
  end}
 os={epoch=function() return now*1000 end,getComputerID=function() return 7 end,clock=function() return now end,startTimer=function() return 1 end,cancelTimer=function() end,pullEventRaw=function() return table.remove(events,1)() end}
 colors={} term=setmetatable({},{__index=function() return function() end end})
 function tick(t) now=t;return 'timer',1 end
-function msg(m) return 'modem_message','left',42420,42420,m end
+function msg(m) return 'modem_message','top',42420,42420,m end
 """)
 src=Path('rtu.lua').read_text()
 lua.execute("function exec(...)\n"+src+"\nend")
@@ -42,7 +55,7 @@ read=oldread
 exec('selftest')
 for _,mode in ipairs({'setup','main'}) do
   config()
-  answers[4]='test0'
+  answers[5]='test0'
   exec(mode)
   assert(lastPrint:find('at least 6 characters') and not lastPrint:find(':%d+:'))
 end
@@ -73,7 +86,8 @@ local function cmd(op,wrong)
  return m
 end
 events={
- function() return msg(cmd('open',true)) end,
+ function() return 'modem_message','left',42420,42420,cmd('open') end,
+ function() assert(not _G.outputs.right);return msg(cmd('open',true)) end,
  function() assert(not _G.outputs.right);old=cmd('open');return msg(old) end,
  function() assert(_G.outputs.right);return tick(12) end,
  function() return msg(old) end,
@@ -118,3 +132,22 @@ assert(not _G.outputs.back and not _G.outputs.right)
 assert(lastPrint=='RTU - simulated fault')
 """)
 print('PASS: first run, malformed config recovery, setup cancellation and runtime cleanup')
+
+lua.execute("""
+events={function() assert(_G.outputs.back);radio=false;return 'peripheral_detach','top' end}
+exec()
+assert(lastPrint:find('Ender Modem disconnected'))
+assert(not _G.outputs.back and not _G.outputs.right)
+for _,mode in ipairs({'run','test','arm','setup','main'}) do
+ exec(mode)
+ assert(lastPrint:find('Ender Modem missing'),lastPrint)
+end
+exec('disarm')
+assert(lastPrint=='Disarmed.')
+radio=true
+config()
+answers[1]='n'
+exec('setup')
+assert(lastPrint:find('Ender Modem required'))
+""")
+print('PASS: wired isolation, radio removal, missing Ender Modem, disarm offline and confirmation')

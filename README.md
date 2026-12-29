@@ -6,7 +6,7 @@ Fusion SCADA is a monitoring and control system in development for multi-reactor
 
 ## Plant architecture
 
-Each reactor has its own headless Advanced Computer. A system ID groups the installation, and a reactor ID identifies each unit. A shared passphrase authenticates messages. Local charging continues if communication with the main computer drops. Optional D-T flow requires a renewed permit.
+Each reactor has its own headless Advanced Computer. A system ID groups the installation, and a reactor ID identifies each unit. A shared passphrase authenticates messages. The RTU needs a wired modem for equipment and a separate Ender Modem for SCADA. Local charging continues if the main computer goes offline. Removing the Ender Modem stops the RTU and drops both output permits. Optional D-T flow requires a renewed permit.
 
 | Component | Available now | Planned |
 | --- | --- | --- |
