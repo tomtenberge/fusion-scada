@@ -305,47 +305,71 @@ local function stop(c)
   pcall(redstone.setOutput,c.laser,false)
   if c.dt then pcall(redstone.setOutput,c.dt,false) end
 end
-if mode=="main" then return main() end
-if mode=="scan" then
-  print(textutils.serialize(devices()))
-  return
-end
-if mode=="selftest" then
-  assert(hmac(string.rep(string.char(11),20),"Hi There")=="b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
-  print("HMAC test passed")
-  return
-end
-if mode=="setup" then
-  if fs.exists(cfgfile) then stop(textutils.unserialize(readfile(cfgfile))) end
-  setup()
-  return
-end
-assert(fs.exists(cfgfile),"First run rtu setup")
-local c=assert(textutils.unserialize(readfile(cfgfile)))
-stop(c)
-validate(c)
-if mode=="test" then
-  print("Outputs OFF. Read-only peripheral check.")
-  print("Amplifier "..c.amp)
-  print("Cube "..c.cube)
-  print(textutils.serialize(sample(c)))
-  print("Laser "..c.laser.." / D-T "..(c.dt or "none"))
-  return
-end
-if mode=="arm" or mode=="disarm" then
-  if mode=="arm" then
-    sample(c)
-    print("Verify LOW cuts laser power and closes D-T.")
-    print("Keep amplifier firing separately inhibited.")
-    assert(ask("Type ARM to confirm")=="ARM","Cancelled")
+local active
+local function dispatch()
+  if mode=="main" then return main() end
+  if mode=="scan" then
+    print(textutils.serialize(devices()))
+    return
   end
-  c.armed=mode=="arm"
-  writefile(cfgfile,textutils.serialize(c))
-  print(c.armed and "Armed. Run rtu to start." or "Disarmed.")
-  return
+  if mode=="selftest" then
+    assert(hmac(string.rep(string.char(11),20),"Hi There")=="b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+    print("HMAC test passed")
+    return
+  end
+  if mode=="setup" then
+    if fs.exists(cfgfile) then
+      local old=textutils.unserialize(readfile(cfgfile))
+      if type(old)=="table" then stop(old) end
+    end
+    setup()
+    return
+  end
+  if not fs.exists(cfgfile) then
+    print("RTU not configured. Run rtu setup to begin.")
+    return
+  end
+  local c=textutils.unserialize(readfile(cfgfile))
+  if type(c)~="table" then
+    print("Cannot read RTU settings. Run rtu setup again.")
+    return
+  end
+  stop(c)
+  validate(c)
+  if mode=="test" then
+    print("Outputs OFF. Read-only peripheral check.")
+    print("Amplifier "..c.amp)
+    print("Cube "..c.cube)
+    print(textutils.serialize(sample(c)))
+    print("Laser "..c.laser.." / D-T "..(c.dt or "none"))
+    return
+  end
+  if mode=="arm" or mode=="disarm" then
+    if mode=="arm" then
+      sample(c)
+      print("Verify LOW cuts laser power and closes D-T.")
+      print("Keep amplifier firing separately inhibited.")
+      assert(ask("Type ARM to confirm")=="ARM","Cancelled")
+    end
+    c.armed=mode=="arm"
+    writefile(cfgfile,textutils.serialize(c))
+    print(c.armed and "Armed. Run rtu to start." or "Disarmed.")
+    return
+  end
+  assert(not mode or mode=="run","Use setup, scan, test, arm, disarm, run, main or selftest")
+  active=c
+  run(c)
 end
-assert(not mode or mode=="run","Use setup, scan, test, arm, disarm, run, main or selftest")
-local ok,why=pcall(run,c)
-stop(c)
-if not ok then error(why,0) end
-print("Stopped. Output permits released.")
+
+local ok,why=pcall(dispatch)
+if active then stop(active) end
+if not ok then
+  local reason=tostring(why):gsub("^.-:%d+: *",""):match("^[^%c]*")
+  if reason=="Terminated" or reason=="Cancelled" then
+    print("Cancelled.")
+  else
+    print("RTU - "..(reason~="" and reason or "Operation failed."))
+  end
+elseif active then
+  print("Stopped. Output permits released.")
+end

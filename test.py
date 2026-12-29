@@ -5,7 +5,8 @@ lua=LuaRuntime()
 lua.execute(r"""
 disk={} outputs={} packets={} events={} now=0 amp=0 cube=4096000000
 function write() end
-function print() end
+lastPrint=""
+function print(s) lastPrint=tostring(s) end
 function read() return table.remove(answers,1) end
 function config() answers={'Island','R1','','test01','back','right','','',''} end
 fs={exists=function(p) return disk[p]~=nil end,delete=function(p) disk[p]=nil end,open=function(p) return {write=function(s) disk[p]=s end, readAll=function() return disk[p] end,close=function() end} end}
@@ -28,12 +29,22 @@ function msg(m) return 'modem_message','left',42420,42420,m end
 src=Path('rtu.lua').read_text()
 lua.execute("function exec(...)\n"+src+"\nend")
 lua.execute("""
+exec()
+assert(lastPrint=='RTU not configured. Run rtu setup to begin.')
+disk['/fusion-rtu.cfg']='invalid'
+exec()
+assert(lastPrint:find('Run rtu setup again'))
+local oldread=read
+read=function() error('Terminated',0) end
+exec('setup')
+assert(lastPrint=='Cancelled.')
+read=oldread
 exec('selftest')
 for _,mode in ipairs({'setup','main'}) do
   config()
   answers[4]='test0'
-  local ok,err=pcall(exec,mode)
-  assert(not ok and tostring(err):find('at least 6 characters'))
+  exec(mode)
+  assert(lastPrint:find('at least 6 characters') and not lastPrint:find(':%d+:'))
 end
 config();exec('setup'); exec('test')
 events={function() assert(not _G.outputs.back);return 'terminate' end};exec()
@@ -49,7 +60,7 @@ function() assert(not _G.outputs.back);fail=false;return tick(7) end,
 function() assert(_G.outputs.back);return 'terminate' end}
 exec(); assert(not _G.outputs.back)
 """)
-lua.execute("function helper(...)\n"+src.split('if mode=="main" then return main() end')[0]+"""
+lua.execute("function helper(...)\n"+src.split('local function dispatch()')[0]+"""
 local c=textutils.unserialize(disk['/fusion-rtu.cfg'])
 local old
 local function cmd(op,wrong)
@@ -98,3 +109,12 @@ events={status,function() assert(last()=='ping');return 'char','O' end,
 exec('main')
 """)
 print('PASS: main client heartbeat, open, close, hold and auto requests')
+
+lua.execute("""
+amp=0
+events={function() assert(_G.outputs.back); error('rtu.lua:321: simulated fault',0) end}
+exec()
+assert(not _G.outputs.back and not _G.outputs.right)
+assert(lastPrint=='RTU - simulated fault')
+""")
+print('PASS: first run, malformed config recovery, setup cancellation and runtime cleanup')
