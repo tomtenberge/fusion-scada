@@ -1,4 +1,4 @@
-# Fusion SCADA | RTU 1
+# Fusion SCADA | RTU v0.0.1 (experimental)
 
 One Advanced Computer per reactor. No monitor, server install, or extra Lua library required. The same file provides a commissioning client on a second computer. Use one client per unit during commissioning. This protocol is independent of CC-Mek-SCADA.
 
@@ -17,7 +17,7 @@ rtu test
 
 The RTU starts disarmed. Read the wiring and commissioning sections before arming. The same file on a second computer runs the commissioning client with `rtu main`. It does not fire the laser.
 
-For the original v1.0.0 snapshot, replace `main` in the URL with `v1.0.0`.
+For a pinned download replace `main` in the URL with `v0.0.1`. The original v1.0.0 tag was a premature label, retained for old links only. The network protocol version is independent of the software version.
 
 ### Update an existing installation
 
@@ -35,6 +35,8 @@ rtu test
 The settings and arming state persist. After checking the readings and wiring, run `rtu`. Protect the local configuration file. Never upload it or paste a passphrase in an issue.
 
 ## Wiring
+
+If the flat Wired Modem will not attach to the Laser Amplifier, craft the modem by itself into the full cube variant (also named Wired Modem). Place it on a support beside the amplifier, directly touching a free face outside the laser path. Connect Networking Cable, then right-click the modem with an empty hand to share adjacent peripherals. Run `rtu scan` and check the amp list before arming. A full modem solves the mounting problem only. If discovery still fails, put the RTU directly against a free face of the amplifier and scan again. Keep another side for a network modem.
 
 - Connect a wired modem to the Laser Amplifier and another to the Energy Cube. Right-click each machine modem to activate peripheral sharing. Cable them to a wired modem on the RTU. Keep the network chunk-loaded. The RTU can use that same modem or a separate wireless modem to communicate with the main computer. The main must use a matching network.
 - Put the Energy Cube on a dedicated laser supply. Keep its input on the grid and its output isolated from other loads. The script reads the cube and does not change its settings.

@@ -1,4 +1,4 @@
--- Fusion RTU 1 | CC:Tweaked | standalone RTU and commissioning client
+-- Fusion RTU v0.0.1 (experimental) | CC:Tweaked | standalone RTU and commissioning client
 local mode = ...
 local cfgfile="/fusion-rtu.cfg"
 local sides={"top","bottom","left","right","front","back"}
@@ -182,7 +182,7 @@ end
 local function display(c,s,footer)
   local a=s.ampJ and ("Laser    %7.1f / %.1f MJ"):format(s.ampJ/1e6,s.ampMaxJ/1e6) or "Laser    --"
   local b=s.cubeJ and ("Battery  %5.1f%%   %.1f MJ"):format(100*s.cubeJ/s.cubeMaxJ,s.cubeJ/1e6) or "Battery  --"
-  screen({"FUSION  /  "..c.system.."  /  "..c.unit,"",a,b,"",
+  screen({"FUSION 0.0.1 / "..c.system.."  /  "..c.unit,"",a,b,"",
     "Charger  "..s.state,"D-T      "..s.dt,"Control  "..s.control,"Link     "..s.link,"",footer})
 end
 local function run(c)
