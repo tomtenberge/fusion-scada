@@ -7,7 +7,7 @@ disk={} outputs={} packets={} events={} now=0 amp=0 cube=4096000000
 function write() end
 function print() end
 function read() return table.remove(answers,1) end
-function config() answers={'Island','R1','','a long test password','back','right','','',''} end
+function config() answers={'Island','R1','','test01','back','right','','',''} end
 fs={exists=function(p) return disk[p]~=nil end,delete=function(p) disk[p]=nil end,open=function(p) return {write=function(s) disk[p]=s end, readAll=function() return disk[p] end,close=function() end} end}
 local tab={}
 textutils={serialize=function(t) table.insert(tab,t);return tostring(#tab) end,unserialize=function(s) return tab[tonumber(s)] end}
@@ -28,7 +28,14 @@ function msg(m) return 'modem_message','left',42420,42420,m end
 src=Path('rtu.lua').read_text()
 lua.execute("function exec(...)\n"+src+"\nend")
 lua.execute("""
-exec('selftest');config();exec('setup'); exec('test')
+exec('selftest')
+for _,mode in ipairs({'setup','main'}) do
+  config()
+  answers[4]='test0'
+  local ok,err=pcall(exec,mode)
+  assert(not ok and tostring(err):find('at least 6 characters'))
+end
+config();exec('setup'); exec('test')
 events={function() assert(not _G.outputs.back);return 'terminate' end};exec()
 answers={'ARM'};exec('arm')
 events={
