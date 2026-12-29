@@ -6,7 +6,7 @@ Fusion SCADA is a monitoring and control system in development for multi-reactor
 
 ## Plant architecture
 
-Each reactor has its own headless Advanced Computer. A system ID groups the installation, and a reactor ID identifies each unit. A shared passphrase authenticates messages. The RTU needs a wired modem for equipment and a separate Ender Modem for SCADA. Local charging continues if the main computer goes offline. Removing the Ender Modem stops the RTU and drops both output permits. Optional D-T flow requires a renewed permit.
+Each reactor has its own headless Advanced Computer. A system ID groups the installation, and a reactor ID identifies each unit. A shared passphrase authenticates messages. The RTU uses a wired modem for selected equipment and a separate Ender Modem for SCADA. Local charging continues if the main computer goes offline. Removing the Ender Modem stops the RTU and drops both output permits. Optional D-T flow requires a renewed permit.
 
 | Component | Available now | Planned |
 | --- | --- | --- |
@@ -24,6 +24,8 @@ On the reactor computer, download the RTU and check which peripherals it sees.
 wget https://raw.githubusercontent.com/tomtenberge/fusion-scada/main/rtu.lua rtu.lua
 rtu scan
 ~~~
+
+Run `rtu setup` for the interactive on-computer menu. Select monitoring, laser charging and D-T valve control independently. New outputs default to direct Mekanism wiring (HIGH = OFF). A powered-down computer cannot hold a direct line closed.
 
 Follow the [RTU wiring and commissioning guide](docs/rtu.md) before arming. On a second computer, the same download supports `rtu main` for single-unit testing. The full central controller is still planned.
 

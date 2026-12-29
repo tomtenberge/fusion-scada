@@ -36,15 +36,26 @@ rtu test
 
 For upgrades from the single-modem build, run `rtu setup` again to record both sides, then test and arm. Otherwise the settings and arming state persist. After checking the readings and wiring, run `rtu`. Protect the local configuration file. Never upload it or paste a passphrase in an issue.
 
+## Terminal setup
+
+Run `rtu setup` on an Advanced Computer. Click a row to change it, or use Up, Down and Enter. Click the bottom navigation bar or press N for next, B for back, Q to cancel and S to save on Review. Click a device or side repeatedly to cycle through choices. A blank edit keeps the previous value. Changes are saved only on confirmation and always disarm the RTU.
+
+1. Choose any combination of automatic laser charging, amplifier readings, Energy Cube readings and D-T control. Charging includes amplifier readings. Cube monitoring adds a reserve cutoff to charging. D-T control alone needs no wired equipment.
+2. Enter system and reactor IDs, shared passphrase and channel. Confirm the Ender Modem. Changing either ID requires the passphrase again.
+3. Choose equipment on the wired network. A single match is picked automatically. For missing devices, check sharing on the modem, then select Scan again.
+4. Set separate redstone sides and polarities. The charge thresholds appear only for automatic charging. The D-T valve opens only under a renewed main-computer command. It does not follow the laser state. A fault in a monitored sensor on the same RTU still inhibits both outputs.
+5. Check Review, save, then run `rtu test`. Confirm actual flow stops before arming.
+
 ## Wiring
 
 If the flat Wired Modem will not attach to the Laser Amplifier, craft the modem by itself into the full cube variant (also named Wired Modem). Place it on a support beside the amplifier, directly touching a free face outside the laser path. Connect Networking Cable, then right-click the modem with an empty hand to share adjacent peripherals. Run `rtu scan` and check the amp list before arming. A full modem solves the mounting problem only. If discovery fails, verify peripheral sharing and check that both devices are on the selected wired network. Directly attached machines are ignored.
 
 - Connect a wired modem to the Laser Amplifier and another to the Energy Cube. Right-click each machine modem to activate peripheral sharing. Cable them to a wired modem on the RTU. Keep the network chunk-loaded. The wired modem is reserved for local equipment. Attach a separate Ender Modem to the RTU and one to the main computer for all SCADA traffic. CC:Tweaked reports both ordinary and Ender Modems as wireless. Verify the actual block when prompted.
 - Put the Energy Cube on a dedicated laser supply. Keep its input on the grid and its output isolated from other loads. The script reads the cube and does not change its settings.
-- Both outputs are active-high permits. From the selected computer side, power a solid block carrying a redstone torch. Use the torch to power the middle of the final redstone-sensitive Universal Cable section. With the computer OFF the torch must be ON and power transfer must stop. With the permit HIGH the torch turns off and power can flow. Use a separate inverter on the final D-T Pressurized Tube if enabled. Keep the circuits isolated. An ordinary torch inverter needs time to switch.
+- For direct wiring place a redstone-sensitive Universal Cable against the selected laser side and the final D-T Pressurized Tube against a different side. Each new output defaults to HIGH = OFF. This sends redstone to block flow and removes redstone to enable flow. No external inverter is needed. With an existing external inverter choose HIGH = ON instead. Legacy settings retain HIGH = ON until changed.
+- **Physical power loss can reopen a direct line.** The computer can request HIGH on a handled stop but cannot maintain it when shut down. Keep the line isolated during installation. A physical interlock is needed if the pipe must stay closed during computer power loss.
 - For a bank of lasers, gate the common feed. Stored energy in cables and lasers can keep the beam running. Minimize storage past the gate. If necessary gate each branch or change the cutoff to allow for overshoot. Never switch power to the RTU or its telemetry network with that same output.
-- Leave the amplifier's own firing control independently inhibited. Set it to require a separate redstone signal and keep that line LOW. Do not let the torch or cable control power the amplifier. The program does not change fire thresholds or fire the laser. Test with the beam path isolated from the reactor.
+- Leave the amplifier's own firing control independently inhibited. Set it to require a separate redstone signal and keep that line LOW. Do not let the cable control power the amplifier. The program does not change fire thresholds or fire the laser. Test with the beam path isolated from the reactor.
 - The D-T output only requests flow. There is no valve position feedback, ignition check, fuel sensor or reactor protection in this first module. Leave it disabled until the separate feeds and valve wiring are verified.
 
 ## Commissioning
@@ -52,7 +63,7 @@ If the flat Wired Modem will not attach to the Laser Amplifier, craft the modem 
 1. Install the file as shown above. As an offline alternative, copy rtu.lua to the root of the computer using a file transfer or in-game disk.
 2. Run 'rtu scan' then 'rtu setup'. Confirm the Ender Modem side, then select the wired equipment modem if multiple are present. The machine lists are automatic. If more than one matches, select by the activated peripheral name. These choices are pinned until setup is repeated. Redstone sides are relative to the computer. Choose the side facing the intended circuit. Non-modem peripherals are allowed. Modem sides and duplicate outputs are excluded.
 3. Choose a shared system name, e.g. Island, and unique reactor name, e.g. R1. Use a shared passphrase of at least 6 characters on both computers. Longer, unique passphrases are recommended. Setup stores a derived key in /fusion-rtu.cfg. Protect this file like the password. Re-running setup disarms the RTU.
-4. Run 'rtu test'. Confirm the readings in joules against the in-game GUIs. Expected local Laser Amplifier capacity is 5,000,000,000 J. Verify that with both permits LOW the laser feed and D-T line are shut. For manual cable testing, use a temporary lever on the inverter input, then remove it.
+4. Run 'rtu test'. Confirm the readings in joules against the in-game GUIs. Expected local Laser Amplifier capacity is 5,000,000,000 J. Verify each configured OFF level actually stops the corresponding line.
 5. Run 'rtu' while disarmed to test telemetry without outputs. Ctrl+T exits. On a second computer run 'rtu main' using the same file, system, reactor, channel and passphrase. Confirm the Ender Modem on the main computer. Verify ONLINE. The commissioning client does not save credentials.
 6. On the RTU, stop with Ctrl+T. Run 'rtu arm', confirm ARM, then 'rtu'. Watch actual beam cessation, battery draw and final amplifier energy. To disable on future launches, stop and run 'rtu disarm'. To run at boot add the following line to startup.lua without overwriting existing startup code.
 

@@ -10,3 +10,5 @@ Each message is a table with body (the exact compact textutils.serialize string 
 Payloads share version=1, system and unit. The RTU broadcasts kind='status', id, token, data every two game seconds. Respond with kind='command', the current token and one op from ping, hold, auto, close or open. Only open also requires renew=true and confirm='DT'. Only one command per token is accepted. A token expires at the next heartbeat or 2.5 seconds, whichever comes first. The RTU replies kind='ack', token, op, result and data. A repeating ping establishes the return heartbeat. The main should mark the unit offline after seven seconds without valid status.
 
 Data fields are amp, cube, ampJ, ampMaxJ, cubeJ, cubeMaxJ, state, control, link, armed, laserEnable, dt, lowMJ, highMJ, reservePct. Energy values are omitted on sensor failure. Output flags report commands, not measured physical flow. Use only one controlling main per unit.
+
+Disabled sensors omit their energy fields. Optional laserSide and dtSide identify enabled outputs. laserInverted and dtInverted report whether HIGH blocks flow. Commands use logical enable values regardless of wiring.

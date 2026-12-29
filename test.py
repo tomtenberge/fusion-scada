@@ -47,19 +47,36 @@ assert(lastPrint=='RTU not configured. Run rtu setup to begin.')
 disk['/fusion-rtu.cfg']='invalid'
 exec()
 assert(lastPrint:find('Run rtu setup again'))
-local oldread=read
-read=function() error('Terminated',0) end
-exec('setup')
-assert(lastPrint=='Cancelled.')
-read=oldread
-exec('selftest')
-for _,mode in ipairs({'setup','main'}) do
-  config()
-  answers[5]='test0'
-  exec(mode)
-  assert(lastPrint:find('at least 6 characters') and not lastPrint:find(':%d+:'))
+keys={n=1,b=2,s=3,q=4,enter=5,down=6,up=7}
+term.getSize=function() return 51,19 end
+local pos
+local lines={}
+term.setCursorPos=function(x,y) pos=y end
+term.write=function(t) lines[pos]=t end
+function wizard(actions,values)
+ answers=values or {}
+ local index=0
+ os.pullEvent=function()
+   index=index+1
+   local k=actions[index]
+   assert(k,'Unexpected menu: '..tostring(lines[3])..' / '..tostring(lines[17]))
+   if k=='cancel' then error('Terminated',0) end
+   if type(k)=='string' then return 'key',keys[k] end
+   return 'mouse_click',1,5,4+k
+ end
+ exec('setup')
+ assert(index==#actions,lastPrint)
 end
-config();exec('setup'); exec('test')
+wizard({'cancel'})
+assert(lastPrint=='Cancelled.')
+exec('selftest')
+config()
+answers[5]='test0'
+exec('main')
+assert(lastPrint:find('at least 6 characters'))
+wizard({1,3,4,'n',3,3,6,'n','n',1,1,1,1,2,6,6,7,'n','s'},{'test0','test01'})
+assert(lastPrint:find('Saved DISARMED'),lastPrint)
+exec('test')
 events={function() assert(not _G.outputs.back);return 'terminate' end};exec()
 answers={'ARM'};exec('arm')
 events={
@@ -145,18 +162,59 @@ end
 exec('disarm')
 assert(lastPrint=='Disarmed.')
 radio=true
-config()
-answers[1]='n'
-exec('setup')
-assert(lastPrint:find('Ender Modem required'))
+local file='/fusion-rtu.cfg'
+local before=disk[file]
+wizard({'down','enter','q'})
+assert(before==disk[file])
+disk[file]=nil
+wizard({4,'n',3,6,'n',1,'n','b','n','s'},{'test01'})
+local cfg=textutils.unserialize(disk[file])
+assert(cfg.dt=='bottom' and cfg.dtInvert and not cfg.laser and not cfg.cube and not cfg.wired)
+assert(_G.outputs.bottom)
+answers={'ARM'};exec('arm')
+events={function() assert(_G.outputs.bottom);return 'terminate' end}
+exec()
+assert(_G.outputs.bottom and lastPrint:find('Stopped'),lastPrint)
+wizard({'n',6,'n',2,'n','s'})
+cfg=textutils.unserialize(disk[file])
+assert(not cfg.dtInvert and not _G.outputs.bottom and not cfg.armed)
+disk[file]=nil
+wizard({3,'n',3,6,'n','n','s'},{'test01'})
+cfg=textutils.unserialize(disk[file])
+assert(cfg.cube=='cube_1' and not cfg.laser and not cfg.amp and not cfg.dt)
+disk[file]=nil
+wizard({1,4,'n',3,6,'n','n',1,5,6,'n','s'},{'test01'})
+cfg=textutils.unserialize(disk[file])
+assert(cfg.laser=='bottom' and cfg.laserInvert and cfg.dt=='right' and not cfg.dtInvert)
+assert(_G.outputs.bottom and not _G.outputs.right)
+answers={'ARM'};exec('arm')
+amp=0
+events={function() assert(not _G.outputs.bottom and not _G.outputs.right);amp=1300000000;return tick(20) end,
+ function() assert(_G.outputs.bottom and not _G.outputs.right);return 'terminate' end}
+exec()
+assert(lastPrint:find('Stopped'),lastPrint)
 """)
-print('PASS: wired isolation, radio removal, missing Ender Modem, disarm offline and confirmation')
-
+print('PASS: setup navigation, cancel, D-T only, read-only cube, mixed polarity, direct cable cutoff')
 lua.execute("""
-answers={'y','Island','R1','','test01','top','left','BACK','back','bad','none','','',''}
-exec('setup')
-local cfg=textutils.unserialize(disk['/fusion-rtu.cfg'])
-assert(lastPrint:find('Saved DISARMED') and cfg.laser=='back' and cfg.dt==nil)
-assert(#answers==0)
+disk['/fusion-rtu.cfg']=nil
+wizard({4,'n',3,6,'n',1,'n','s'},{'test01'})
+answers={'ARM'};exec('arm')
 """)
-print('PASS: non-modem on back, reserved and duplicate sides retry, optional D-T disabled')
+lua.execute("function direct(...)\n"+src.split('local function dispatch()')[0]+"""
+local c=textutils.unserialize(disk['/fusion-rtu.cfg'])
+local function request(op)
+ local status=textutils.unserialize(packets[#packets].body)
+ send(c,{kind='command',op=op,token=status.token,renew=true,confirm='DT'})
+ return msg(table.remove(packets))
+end
+events={
+ function() assert(_G.outputs.bottom);return request('open') end,
+ function() assert(not _G.outputs.bottom);return tick(23) end,
+ function() return request('close') end,
+ function() assert(_G.outputs.bottom);return 'terminate' end}
+exec()
+assert(lastPrint:find('Stopped'),lastPrint)
+end
+direct()
+""")
+print('PASS: independent D-T-only RTU, LOW opens and HIGH closes')

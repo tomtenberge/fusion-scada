@@ -135,67 +135,272 @@ local function common()
   return c
 end
 local function validate(c)
-  assert(validSide(c.laser) and (not c.dt or validSide(c.dt)),"Invalid output side")
-  assert(c.laser~=c.dt and c.modem~=c.laser and c.modem~=c.dt and c.wired~=c.laser and (not c.dt or c.wired~=c.dt),"Use distinct sides")
-  assert(c.low and c.high and c.low>0 and c.low<c.high,"Bad charge thresholds")
-  assert(c.reserve and c.reserve>=0 and c.reserve<95,"Invalid reserve")
-end
-local function outputSide(c,optional)
-  local choices={}
-  for _,side in ipairs(sides) do
-    if side~=c.modem and side~=c.wired and side~=c.laser and not peripheral.hasType(side,"modem") then
-      table.insert(choices,side)
-    end
+  assert(c.amp or c.cube or c.dt,"No function configured. Run rtu setup.")
+  for _,side in pairs({c.laser,c.dt}) do
+    assert(validSide(side) and side~=c.modem and side~=c.wired,"Invalid output side")
   end
-  if optional then table.insert(choices,"none") end
-  assert(#choices>0,"No redstone side available. Move a modem.")
-  local default=optional and "none" or "back"
-  if not optional then
-    default=choices[1]
-    for _,v in ipairs(choices) do if v=="back" then default=v end end
+  if c.laser then
+    assert(c.laser~=c.dt and c.amp,"Check laser settings")
+    assert(c.low and c.high and c.low>0 and c.low<c.high,"Bad charge thresholds")
+    assert(c.reserve and c.reserve>=0 and c.reserve<95,"Invalid reserve")
   end
-  while true do
-    print("Choices: "..table.concat(choices,", "))
-    local side=ask(optional and "D-T enable side" or "Laser enable side",default):lower()
-    for _,v in ipairs(choices) do if v==side then return side end end
-    print("Invalid or reserved side. Try again.")
-  end
-end
-local function setup()
-  local c=common()
-  local wired=modems().wired
-  assert(#wired>0,"Wired modem missing. Connect the local equipment network.")
-  c.wired=choose("Local equipment modem",wired)
-  local dev=devices(c.wired)
-  c.amp=choose("Laser Amplifier",dev.amp)
-  c.cube=choose("Energy Cube",dev.cube)
-  print("HIGH always means permit. Use external inverters.")
-  c.laser=outputSide(c,false)
-  local dt=outputSide(c,true)
-  if dt~="none" then c.dt=dt end
-  c.low=tonumber(ask("Start charging below MJ","1200"))
-  c.high=tonumber(ask("Stop at MJ","1250"))
-  c.reserve=tonumber(ask("Cube reserve % (0 disables)","20"))
-  c.armed=false
-  validate(c)
-  writefile(cfgfile,textutils.serialize(c))
-  print("Saved DISARMED. Run rtu test, then rtu arm.")
 end
 local function outputs(c,l,d)
-  redstone.setOutput(c.laser,l)
-  if c.dt then redstone.setOutput(c.dt,d) end
+  if c.laser then redstone.setOutput(c.laser,l~=(c.laserInvert==true)) end
+  if c.dt then redstone.setOutput(c.dt,d~=(c.dtInvert==true)) end
 end
 local function sample(c)
-  assert(modemType(c.wired)=="wired","Local wired modem missing. Check "..c.wired..".")
+  if not c.amp and not c.cube then return {} end
+  assert(modemType(c.wired)=="wired","Local wired modem missing. Check "..tostring(c.wired)..".")
   local function value(n,m)
     local x=peripheral.call(c.wired,"callRemote",n,m)
     assert(type(x)=="number" and x>=0 and x<1e18,"Bad energy reading")
     return x
   end
-  local a,am=value(c.amp,"getEnergy"),value(c.amp,"getMaxEnergy")
-  local b,bm=value(c.cube,"getEnergy"),value(c.cube,"getMaxEnergy")
-  assert(am>=c.high*1e6 and bm>0 and a<=am and b<=bm,"Check capacity and units")
-  return {ampJ=a,ampMaxJ=am,cubeJ=b,cubeMaxJ=bm}
+  local r={}
+  if c.amp then
+    r.ampJ,r.ampMaxJ=value(c.amp,"getEnergy"),value(c.amp,"getMaxEnergy")
+    assert(r.ampMaxJ>0 and r.ampJ<=r.ampMaxJ,"Invalid amplifier reading")
+    assert(not c.laser or r.ampMaxJ>=c.high*1e6,"Stop target exceeds amplifier capacity")
+  end
+  if c.cube then
+    r.cubeJ,r.cubeMaxJ=value(c.cube,"getEnergy"),value(c.cube,"getMaxEnergy")
+    assert(r.cubeMaxJ>0 and r.cubeJ<=r.cubeMaxJ,"Invalid cube reading")
+  end
+  return r
+end
+-- Setup uses the computer's own 51 x 19 terminal.
+local function clearUI()
+  term.setBackgroundColor(colors.black)
+  term.setTextColor(colors.white)
+  term.clear()
+  term.setCursorPos(1,1)
+end
+local function setup(old)
+  local w,h=term.getSize()
+  assert(w>=45 and h>=18,"Use a full-size Advanced Computer terminal.")
+  local c={}
+  for k,v in pairs(old or {}) do c[k]=v end
+  local laser,dt=c.laser~=nil,c.dt~=nil
+  local amp,cube=c.amp~=nil,c.cube~=nil
+  local lInv,dInv=not laser or c.laserInvert==true,not dt or c.dtInvert==true
+  local confirm=false
+  local originalSystem,originalUnit=c.system,c.unit
+  c.system,c.unit,c.channel=c.system or "Island",c.unit or "R1",c.channel or 42420
+  c.low,c.high,c.reserve=c.low or 1200,c.high or 1250,c.reserve or 20
+  local page,focus,msg,pass=1,1,"",nil
+  local titles={"Functions","Network","Equipment","Outputs","Review"}
+  local function line(y,s,fg,bg)
+    term.setCursorPos(1,y)
+    term.setBackgroundColor(bg or colors.black)
+    term.setTextColor(fg or colors.white)
+    term.write((s..string.rep(" ",w)):sub(1,w))
+  end
+  local function has(list,v)
+    for i,x in ipairs(list) do if x==v then return i end end
+  end
+  local function polarity(inv) return inv and "HIGH = OFF" or "HIGH = ON" end
+  local function keepKey()
+    return c.key and originalSystem==c.system and originalUnit==c.unit
+  end
+  local function needWired() return amp or cube or laser end
+  local function modemList()
+    local m=modems()
+    if #m.wireless==0 then error("Ender Modem missing. Attach one for SCADA communication.",0) end
+    return m
+  end
+  local function finish()
+    local f={system=c.system,unit=c.unit,channel=c.channel,modem=c.modem,armed=false}
+    assert(confirm,"Confirm Ender Modem on Network page")
+    requireEnder(c.modem)
+    if pass then f.key=hmac(pass,"fusion-rtu/v1/"..f.system.."/"..f.unit)
+    elseif keepKey() then f.key=c.key end
+    assert(f.key,"Set a passphrase on Network page")
+    if needWired() then
+      f.wired=c.wired
+      local dev=devices(c.wired)
+      if amp or laser then
+        assert(has(dev.amp,c.amp),"Select amplifier on Equipment page")
+        f.amp=c.amp
+      end
+      if cube then
+        assert(has(dev.cube,c.cube),"Select cube on Equipment page")
+        f.cube=c.cube
+      end
+    end
+    if laser then
+      f.laser,f.laserInvert=c.laser,lInv
+      f.low,f.high,f.reserve=c.low,c.high,cube and c.reserve or 0
+      assert(f.laser,"Select laser side")
+    end
+    if dt then f.dt,f.dtInvert=c.dt,dInv; assert(f.dt,"Select D-T side") end
+    validate(f)
+    for _,side in pairs({f.laser,f.dt}) do
+      assert(not peripheral.hasType(side,"modem"),"Modem conflict. Change output side.")
+    end
+    sample(f)
+    writefile(cfgfile,textutils.serialize(f))
+    outputs(f,false,false)
+  end
+  local function nextPage(step)
+    page=page+step
+    if page==3 and not needWired() then page=page+step end
+    if page==4 and not laser and not dt then page=page+step end
+    if page==3 and not needWired() then page=page+step end
+    focus=1
+  end
+  while true do
+    local m=modemList()
+    local rows={}
+    local function row(label,value,action)
+      rows[#rows+1]={label=label,value=tostring(value or "-"),action=action}
+    end
+    local function pick(label,k,list,changed)
+      if not c[k] and #list==1 then c[k]=list[1] end
+      local i=has(list,c[k])
+      row(label,i and c[k] or "Select...",function()
+        assert(#list>0,"No match. Check wiring, then retry.")
+        c[k]=list[(i or 0)%#list+1]
+        if changed then changed() end
+      end)
+    end
+    local function field(label,k,kind)
+      local secret=kind=="secret"
+      local value=c[k]
+      if secret then value=pass and "Changed" or keepKey() and "Saved" or "Required" end
+      row(label,value,function()
+        line(h-2," "..label.."  (blank keeps value)",colors.cyan)
+        line(h-1,"")
+        term.setCursorPos(2,h-1)
+        local x=read(secret and "*" or nil)
+        if x=="" then return end
+        if secret then assert(#x>=6,"Use at least 6 characters");pass=x
+        elseif kind=="id" then c[k]=ident(x)
+        else
+          local n=tonumber(x)
+          assert(n and n>=0 and n<1e12,"Enter a valid number")
+          if k=="channel" then assert(n>=1 and n<=65532 and n%1==0,"Channel must be 1 to 65532") end
+          c[k]=n
+        end
+      end)
+    end
+    local function toggle(label,v,fn) row(label,v and "[x] ON" or "[ ] OFF",fn) end
+    local hint=""
+    if page==1 then
+      toggle("Auto laser charging",laser,function() laser=not laser end)
+      toggle("Amplifier readings",amp or laser,function()
+        assert(not laser,"Charging requires amplifier readings")
+        amp=not amp
+      end)
+      toggle("Energy Cube readings",cube,function() cube=not cube end)
+      toggle("D-T valve control",dt,function() dt=not dt end)
+      hint="Select any combination. D-T is independent."
+    elseif page==2 then
+      field("System ID","system","id")
+      field("Reactor ID","unit","id")
+      field("Passphrase","pass","secret")
+      field("Channel","channel")
+      pick("Ender Modem side","modem",m.wireless,function() confirm=false end)
+      toggle("Confirm Ender Modem",confirm,function() confirm=not confirm end)
+      if needWired() then pick("Wired modem side","wired",m.wired,function() c.amp,c.cube=nil,nil end) end
+      hint="Verify Ender type on the indicated side."
+    elseif page==3 then
+      local ok,dev=pcall(devices,c.wired)
+      if not ok then dev={amp={},cube={}} end
+      if amp or laser then pick("Laser Amplifier","amp",dev.amp) end
+      if cube then pick("Energy Cube","cube",dev.cube) end
+      row("Scan again","Refresh",function() end)
+      hint="Only equipment on the wired modem is listed."
+    elseif page==4 then
+      local function output(label,k,other,inv,flip)
+        local list={}
+        for _,side in ipairs(sides) do
+          if side~=other and not peripheral.hasType(side,"modem") then table.insert(list,side) end
+        end
+        pick(label.." side",k,list)
+        row(label.." invert",polarity(inv),flip)
+      end
+      if laser then
+        output("Laser","laser",dt and c.dt,lInv,function() lInv=not lInv end)
+        field("Start below MJ","low")
+        field("Stop at MJ","high")
+        if cube then field("Cube reserve %","reserve") end
+      end
+      if dt then output("D-T","dt",laser and c.laser,dInv,function() dInv=not dInv end) end
+      hint="Direct Mekanism cable or tube: HIGH = OFF."
+    else
+      row("System / reactor",c.system.." / "..c.unit)
+      row("Ender / channel",c.modem.." / "..c.channel)
+      if needWired() then row("Wired modem",c.wired) end
+      if amp or laser then row("Amplifier",c.amp) end
+      if cube then row("Cube",c.cube) end
+      if laser then
+        row("Laser "..c.laser,polarity(lInv))
+        row("Start / stop (MJ)",c.low.." / "..c.high)
+        if cube then row("Cube reserve",c.reserve.."%") end
+      end
+      if dt then row("D-T "..c.dt,polarity(dInv)) end
+      row("Save disarmed","SAVE",finish)
+      hint=(laser and lInv or dt and dInv) and "Power loss can reopen direct connections!" or "Outputs stay off until armed."
+      focus=#rows
+    end
+    clearUI()
+    line(1,"  FUSION  /  RTU SETUP                  "..page.." of 5",colors.white,colors.blue)
+    line(3,"  "..titles[page],colors.cyan)
+    for i,r in ipairs(rows) do
+      line(4+i,("  %-22s%s"):format(r.label,r.value),focus==i and colors.black or colors.white,focus==i and colors.cyan or colors.gray)
+    end
+    line(h-2," "..(msg~="" and msg or hint),msg~="" and colors.red or colors.yellow)
+    line(h-1," Click or arrows + Enter to change",colors.lightGray)
+    line(h,"  Q Cancel       B Back         "..(page==5 and "S Save" or "N Next"),colors.white,colors.blue)
+    local ev,k,x,y
+    repeat ev,k,x,y=os.pullEvent() until ev=="key" or ev=="mouse_click" or ev=="peripheral_detach" or ev=="peripheral"
+    local action
+    if ev=="mouse_click" and k==1 then
+      if y==h then action=x<16 and "quit" or x<31 and "back" or "next"
+      elseif rows[y-4] and rows[y-4].action then focus=y-4;action="edit" end
+    elseif ev=="key" then
+      if k==keys.up then focus=(focus-2)%#rows+1
+      elseif k==keys.down then focus=focus%#rows+1
+      elseif k==keys.enter then action="edit"
+      elseif k==keys.q then action="quit"
+      elseif k==keys.b then action="back"
+      elseif k==(page==5 and keys.s or keys.n) then action="next" end
+    end
+    if action=="quit" then clearUI(); print("Cancelled. Settings unchanged.");return end
+    if action then
+      msg=""
+      local saved=false
+      local ok,err=pcall(function()
+        if action=="back" then if page>1 then nextPage(-1) end
+        elseif page==5 then finish();saved=true
+        elseif action=="edit" then rows[focus].action()
+        else
+          if page==1 then assert(laser or amp or cube or dt,"Select at least one function")
+          elseif page==2 then
+            assert(confirm and has(m.wireless,c.modem),"Confirm the Ender Modem side")
+            assert(pass or keepKey(),"Enter the shared passphrase")
+            assert(not needWired() or has(m.wired,c.wired),"Select a wired modem for equipment")
+          elseif page==3 then
+            local dev=devices(c.wired)
+            assert(not (amp or laser) or has(dev.amp,c.amp),"Select a connected amplifier")
+            assert(not cube or has(dev.cube,c.cube),"Select a connected cube")
+          elseif page==4 then
+            assert(not laser or (validSide(c.laser) and not peripheral.hasType(c.laser,"modem")),"Select laser side")
+            assert(not dt or (validSide(c.dt) and not peripheral.hasType(c.dt,"modem")),"Select D-T side")
+            assert(not (dt and laser and c.dt==c.laser),"Use separate sides")
+            assert(not laser or c.low>0 and c.low<c.high,"Start must be positive and below stop")
+            assert(not (laser and cube) or c.reserve<95,"Reserve must be below 95%")
+          end
+          nextPage(1)
+        end
+      end)
+      if not ok then
+        msg=tostring(err):gsub("^.-:%d+: *","")
+        if msg=="Terminated" then error(msg,0) end
+      elseif saved then clearUI();print("Saved DISARMED. Run rtu test, then rtu arm.");return end
+    end
+  end
 end
 local function send(c,p)
   requireEnder(c.modem)
@@ -241,12 +446,12 @@ local function run(c)
     local now=os.clock()
     s=ok and v or {}
     s.control=off and "HOLD" or "AUTO"
-    if not ok or not c.armed or off then
+    if not ok or not c.armed or off or not c.laser then
       charge=false
       if not ok or not c.armed then lease=0 end
-      s.state=not ok and "SENSOR FAULT" or not c.armed and "DISARMED" or "HELD"
+      s.state=not ok and "SENSOR FAULT" or not c.armed and "DISARMED" or not c.laser and "DISABLED" or "HELD"
     else
-      local pct=100*s.cubeJ/s.cubeMaxJ
+      local pct=c.cube and 100*s.cubeJ/s.cubeMaxJ or 100
       blocked=c.reserve>0 and (pct<=c.reserve or (blocked and pct<c.reserve+5))
       if blocked or s.ampJ>=c.high*1e6 then charge=false
       elseif s.ampJ<c.low*1e6 then charge=true end
@@ -259,6 +464,8 @@ local function run(c)
     s.link=not link and "NO MODEM" or now-lastMain<7 and "ONLINE" or "LOCAL ONLY"
     s.armed,s.lowMJ,s.highMJ,s.reservePct=c.armed,c.low,c.high,c.reserve
     s.amp,s.cube=c.amp,c.cube
+    s.laserSide,s.dtSide=c.laser,c.dt
+    s.laserInverted,s.dtInverted=c.laserInvert==true,c.dtInvert==true
   end
   local function heartbeat()
     seq=seq+1
@@ -352,8 +559,8 @@ local function main()
   end
 end
 local function stop(c)
-  pcall(redstone.setOutput,c.laser,false)
-  if c.dt then pcall(redstone.setOutput,c.dt,false) end
+  if c.laser then pcall(redstone.setOutput,c.laser,c.laserInvert==true) end
+  if c.dt then pcall(redstone.setOutput,c.dt,c.dtInvert==true) end
 end
 local active
 local function dispatch()
@@ -375,11 +582,12 @@ local function dispatch()
     return
   end
   if mode=="setup" then
+    local old
     if fs.exists(cfgfile) then
-      local old=textutils.unserialize(readfile(cfgfile))
+      old=textutils.unserialize(readfile(cfgfile))
       if type(old)=="table" then stop(old) end
     end
-    setup()
+    setup(type(old)=="table" and old or nil)
     return
   end
   if not fs.exists(cfgfile) then
@@ -394,23 +602,24 @@ local function dispatch()
   stop(c)
   validate(c)
   if mode~="disarm" then
-    assert(validSide(c.wired) and validSide(c.modem) and c.wired~=c.modem,
+    assert((not (c.amp or c.cube) or validSide(c.wired)) and validSide(c.modem) and c.wired~=c.modem,
       "Modem settings changed. Run rtu setup again.")
     requireEnder(c.modem)
   end
   if mode=="test" then
-    print("Outputs OFF. Read-only peripheral check.")
-    print("Wired "..c.wired.." / Ender "..c.modem)
-    print("Amplifier "..c.amp)
-    print("Cube "..c.cube)
+    print("Outputs set to stop. Check wiring.")
+    print("Wired "..(c.wired or "none").." / Ender "..c.modem)
+    if c.amp then print("Amplifier "..c.amp) end
+    if c.cube then print("Cube "..c.cube) end
     print(textutils.serialize(sample(c)))
-    print("Laser "..c.laser.." / D-T "..(c.dt or "none"))
+    if c.laser then print("Laser "..c.laser.." OFF = "..(c.laserInvert and "HIGH" or "LOW")) end
+    if c.dt then print("D-T "..c.dt.." OFF = "..(c.dtInvert and "HIGH" or "LOW")) end
     return
   end
   if mode=="arm" or mode=="disarm" then
     if mode=="arm" then
       sample(c)
-      print("Verify LOW cuts laser power and closes D-T.")
+      print("Verify configured OFF levels with rtu test.")
       print("Keep amplifier firing separately inhibited.")
       assert(ask("Type ARM to confirm")=="ARM","Cancelled")
     end
@@ -434,5 +643,5 @@ if not ok then
     print("RTU - "..(reason~="" and reason or "Operation failed."))
   end
 elseif active then
-  print("Stopped. Output permits released.")
+  print("Stopped. Configured OFF levels applied.")
 end
