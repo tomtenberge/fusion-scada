@@ -428,11 +428,31 @@ local function screen(lines)
     term.write(s)
   end
 end
-local function display(c,s,footer)
-  local a=s.ampJ and ("Laser    %7.1f / %.1f MJ"):format(s.ampJ/1e6,s.ampMaxJ/1e6) or "Laser    --"
-  local b=s.cubeJ and ("Battery  %5.1f%%   %.1f MJ"):format(100*s.cubeJ/s.cubeMaxJ,s.cubeJ/1e6) or "Battery  --"
-  screen({"FUSION 0.0.1 / "..c.system.."  /  "..c.unit,"",a,b,"",
-    "Charger  "..s.state,"D-T      "..s.dt,"Control  "..s.control,"Link     "..s.link,"",footer})
+local function display(c,s,remote)
+  local lines={"FUSION 0.0.1 / "..c.system.."  /  "..c.unit,""}
+  local function add(line) lines[#lines+1]=line end
+  if s.amp then
+    add(s.ampJ and ("Laser    %7.1f / %.1f MJ"):format(s.ampJ/1e6,s.ampMaxJ/1e6) or "Laser    --")
+  end
+  if s.cube then
+    add(s.cubeJ and ("Battery  %5.1f%%   %.1f MJ"):format(100*s.cubeJ/s.cubeMaxJ,s.cubeJ/1e6) or "Battery  --")
+  end
+  if s.amp or s.cube then add("") end
+  add("RTU      "..(s.armed and "ARMED" or "DISARMED"))
+  if s.laserSide then
+    add("Charger  "..s.state)
+    add("Control  "..s.control)
+  elseif s.state=="SENSOR FAULT" then
+    add("Alarm    SENSOR FAULT")
+  end
+  if s.dtSide then add("D-T      "..s.dt) end
+  add("Link     "..s.link)
+  add("")
+  local controls={}
+  if s.laserSide then table.insert(controls,"H hold  A auto") end
+  if s.dtSide then table.insert(controls,"Shift+O open D-T  C close") end
+  add(remote and (#controls>0 and table.concat(controls,"  ") or "Monitoring only") or "Ctrl+T to stop")
+  screen(lines)
 end
 local function run(c)
   local boot=tostring(os.epoch("utc")).."-"..os.getComputerID()
@@ -490,7 +510,7 @@ local function run(c)
         heartbeat()
         nextBeat=os.clock()+2
       end
-      display(c,s,"Ctrl+T to stop and release both outputs")
+      display(c,s)
       timer=os.startTimer(0.5)
     elseif ev=="peripheral_detach" then
       update()
@@ -522,6 +542,7 @@ local function main()
   local c=common()
   peripheral.call(c.modem,"open",c.channel)
   local pending,dt,token,ack=nil,false,nil,"Waiting for RTU"
+  local laserSide,dtSide
   local watchdog=os.startTimer(7)
   screen({"FUSION / COMMISSIONING","Waiting for authenticated heartbeat..."})
   while true do
@@ -532,26 +553,33 @@ local function main()
     end
     if ev=="timer" and side==watchdog then
       pending,dt,token=nil,false,nil
-      screen({"RTU OFFLINE","D-T renewal stopped. Check modem and pairing."})
+      laserSide,dtSide=nil,nil
+      screen({"RTU OFFLINE","Check modem and pairing."})
     elseif ev=="char" then
-      if side=="h" then pending="hold"
-      elseif side=="a" then pending="auto"
-      elseif side=="O" then dt=true
-      elseif side=="c" then dt=false; pending="close" end
+      if laserSide and side=="h" then pending="hold"
+      elseif laserSide and side=="a" then pending="auto"
+      elseif dtSide and side=="O" then dt=true
+      elseif dtSide and side=="c" then dt=false; pending="close" end
     elseif ev=="modem_message" then
       local p=receive(c,side,ch,msg)
       if p and p.kind=="status" and type(p.data)=="table" then
         os.cancelTimer(watchdog)
         watchdog=os.startTimer(7)
         token=p.token
+        laserSide,dtSide=p.data.laserSide,p.data.dtSide
+        if not dtSide then
+          dt=false
+          if pending=="close" then pending=nil end
+        end
+        if not laserSide and (pending=="hold" or pending=="auto") then pending=nil end
         local op=pending or (dt and "open" or "ping")
         pending=nil
         send(c,{kind="command",token=token,op=op,confirm=dt and "DT" or nil,renew=dt})
-        display(c,p.data,"H hold  A auto  Shift+O open D-T  C close")
+        display(c,p.data,true)
       elseif p and p.kind=="ack" and p.token==token then
         if p.result~="OK" then dt=false end
         ack=p.op.." "..p.result
-        display(c,p.data,"H hold  A auto  Shift+O open D-T  C close")
+        display(c,p.data,true)
         term.setCursorPos(1,13)
         term.write("Last response  "..ack)
       end

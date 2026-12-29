@@ -51,6 +51,11 @@ keys={n=1,b=2,s=3,q=4,enter=5,down=6,up=7}
 term.getSize=function() return 51,19 end
 local pos
 local lines={}
+term.clear=function() lines={} end
+function visible(label)
+ for _,line in pairs(lines) do if line:find(label,1,true) then return true end end
+ return false
+end
 term.setCursorPos=function(x,y) pos=y end
 term.write=function(t) lines[pos]=t end
 function wizard(actions,values)
@@ -218,3 +223,28 @@ end
 direct()
 """)
 print('PASS: independent D-T-only RTU, LOW opens and HIGH closes')
+
+lua.execute("""
+local cfg=textutils.unserialize(disk['/fusion-rtu.cfg'])
+cfg.dt=nil
+cfg.amp='amplifier_1'
+cfg.cube='cube_1'
+cfg.wired='left'
+cfg.laser='back'
+cfg.low,cfg.high,cfg.reserve=1200,1250,20
+events={function() return tick(30) end,function() return 'terminate' end}
+exec()
+assert(visible('ARMED') and visible('Charger') and visible('Battery') and not visible('D-T'))
+local packet=packets[#packets]
+config()
+events={function() return msg(packet) end,function() return 'char','O' end,
+ function() return msg(packet) end,function() return 'terminate' end}
+exec('main')
+assert(not visible('D-T') and visible('H hold'))
+assert(textutils.unserialize(packets[#packets].body).op=='ping')
+cfg.laser,cfg.amp,cfg.cube,cfg.dt=nil,nil,nil,'bottom'
+events={function() return tick(33) end,function() return 'terminate' end}
+exec()
+assert(visible('D-T') and not visible('Battery') and not visible('Laser') and not visible('Charger'))
+""")
+print('PASS: armed display and remote shortcuts follow enabled functions')
