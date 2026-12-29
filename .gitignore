@@ -1,0 +1,6 @@
+*.cfg
+fusion-hold
+*.zip
+__pycache__/
+.env*
+*.log
