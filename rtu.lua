@@ -17,6 +17,35 @@ local function readfile(path)
   return s
 end
 
+local function installBoot()
+  local hook="/startup/zz_fusion_rtu.lua"
+  local script=[=[-- Fusion SCADA managed startup
+if fs.exists("/rtu.lua") and fs.exists("/fusion-rtu.cfg") then
+  shell.run("/rtu.lua")
+end
+]=]
+  assert(fs.exists("/rtu.lua"),"Install the program at /rtu.lua first.")
+  assert(settings.get("shell.allow_startup"),"CraftOS startup is disabled.")
+  if fs.exists(hook) then
+    assert(not fs.isDir(hook) and readfile(hook)==script,"Startup name conflict. Check "..hook)
+    return
+  end
+  for _,path in ipairs({"/startup","/startup.lua"}) do
+    if fs.exists(path) and not fs.isDir(path) then
+      local text=readfile(path)
+      if text:match([[^%s*shell%.run%(%s*["']/rtu%.lua["']%s*%)%s*$]]) then return end
+      assert(path~="/startup","Existing /startup file. Add shell.run('/rtu.lua') manually.")
+    end
+  end
+  if not fs.exists("/startup") then fs.makeDir("/startup") end
+  writefile(hook,script)
+end
+local function enableBoot()
+  local ok,err=pcall(installBoot)
+  if ok then print("Autostart enabled.")
+  else print("Autostart failed: "..tostring(err):gsub("^.-:%d+: *","")) end
+end
+
 -- SHA-256 and HMAC-SHA-256 (FIPS 180-4, RFC 2104). Binary strings internally.
 local B=bit32
 local xor,band,ror,shr=B.bxor,B.band,B.rrotate,B.rshift
@@ -398,7 +427,7 @@ local function setup(old)
       if not ok then
         msg=tostring(err):gsub("^.-:%d+: *","")
         if msg=="Terminated" then error(msg,0) end
-      elseif saved then clearUI();print("Saved DISARMED. Run rtu test, then rtu arm.");return end
+      elseif saved then clearUI();enableBoot();print("Saved DISARMED. Run rtu test, then rtu arm.");return end
     end
   end
 end
@@ -714,6 +743,7 @@ local function dispatch()
   end
   stop(c)
   validate(c)
+  if mode=="autostart" then enableBoot();return end
   if mode~="disarm" then
     assert((not (c.amp or c.cube) or validSide(c.wired)) and validSide(c.modem) and c.wired~=c.modem,
       "Modem settings changed. Run rtu setup again.")
@@ -741,7 +771,7 @@ local function dispatch()
     print(c.armed and "Armed. Run rtu to start." or "Disarmed.")
     return
   end
-  assert(not mode or mode=="run","Use setup, scan, test, arm, disarm, run, main or selftest")
+  assert(not mode or mode=="run","Use setup, autostart, scan, test, arm, disarm, run, main or selftest")
   active=c
   run(c)
 end

@@ -65,9 +65,13 @@ If the flat Wired Modem will not attach to the Laser Amplifier, craft the modem 
 3. Choose a shared system name, e.g. Island, and unique reactor name, e.g. R1. Use a shared passphrase of at least 6 characters on both computers. Longer, unique passphrases are recommended. Setup stores a derived key in /fusion-rtu.cfg. Protect this file like the password. Re-running setup disarms the RTU.
 4. Run 'rtu test'. Confirm the readings in joules against the in-game GUIs. Expected local Laser Amplifier capacity is 5,000,000,000 J. Verify each configured OFF level actually stops the corresponding line.
 5. Run 'rtu' while disarmed to test telemetry without outputs. Ctrl+T exits. On a second computer run 'rtu main' using the same file, system, reactor, channel and passphrase. Confirm the Ender Modem on the main computer. Verify ONLINE. The commissioning client does not save credentials.
-6. On the RTU, stop with Ctrl+T. Run 'rtu arm', confirm ARM, then 'rtu'. Watch actual beam cessation, battery draw and final amplifier energy. To disable on future launches, stop and run 'rtu disarm'. To run at boot add the following line to startup.lua without overwriting existing startup code.
+6. On the RTU, stop with Ctrl+T. Run 'rtu arm', confirm ARM, then 'rtu'. Watch actual beam cessation, battery draw and final amplifier energy. To disable on future launches, stop and run 'rtu disarm'.
 
-    shell.run("/rtu.lua")
+## Automatic startup
+
+Saving setup installs `/startup/zz_fusion_rtu.lua` alongside existing startup files. On an already configured RTU, update `/rtu.lua` and run `rtu autostart` once. The existing armed or disarmed state is preserved. The RTU never fires the amplifier on boot. Ctrl+T exits to the shell for maintenance. To remove the managed startup entry, delete only `/startup/zz_fusion_rtu.lua`.
+
+An existing startup program that never returns, disabled CraftOS startup, or a startup disk can prevent the hook from running. Avoid launching the RTU twice if you already start it manually from a custom script.
 
 ## Control behavior
 

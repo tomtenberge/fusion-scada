@@ -10,6 +10,11 @@ function print(s) lastPrint=tostring(s) end
 function read() return table.remove(answers,1) end
 function config() answers={'y','Island','R1','','test01','back','right','','',''} end
 fs={exists=function(p) return disk[p]~=nil end,delete=function(p) disk[p]=nil end,open=function(p) return {write=function(s) disk[p]=s end, readAll=function() return disk[p] end,close=function() end} end}
+settings={get=function(k) return k=='shell.allow_startup' end}
+fs.isDir=function(p) return disk[p]==true end
+fs.makeDir=function(p) disk[p]=true end
+disk['/rtu.lua']='program'
+disk['/startup.lua']='print("existing")'
 local tab={}
 textutils={serialize=function(t) table.insert(tab,t);return tostring(#tab) end,unserialize=function(s) return tab[tonumber(s)] end}
 redstone={setOutput=function(n,b) outputs[n]=b end}
@@ -81,6 +86,20 @@ exec('main')
 assert(lastPrint:find('at least 6 characters'))
 wizard({1,3,4,'n',3,3,6,'n','n',1,1,1,1,2,6,6,7,'n','s'},{'test0','test01'})
 assert(lastPrint:find('Saved DISARMED'),lastPrint)
+local hook='/startup/zz_fusion_rtu.lua'
+assert(disk[hook] and disk['/startup.lua']=='print("existing")')
+local boot=assert(load(disk[hook]))
+shell={run=function(path) assert(path=='/rtu.lua');exec() end}
+events={function() assert(not _G.outputs.back);return 'terminate' end}
+boot()
+assert(visible('DISARMED'))
+local saved=disk[hook]
+disk[hook]='other code'
+exec('autostart')
+assert(disk[hook]=='other code' and lastPrint:find('conflict'))
+disk[hook]=nil
+exec('autostart')
+assert(disk[hook]==saved)
 exec('test')
 events={function() assert(not _G.outputs.back);return 'terminate' end};exec()
 answers={'ARM'};exec('arm')
@@ -93,7 +112,7 @@ function() assert(not _G.outputs.back);cube=4096000000;return tick(5) end,
 function() assert(_G.outputs.back);fail=true;return tick(6) end,
 function() assert(not _G.outputs.back);fail=false;return tick(7) end,
 function() assert(_G.outputs.back);return 'terminate' end}
-exec(); assert(not _G.outputs.back)
+boot(); assert(not _G.outputs.back and visible('ARMED') and not visible('DISARMED'))
 """)
 lua.execute("function helper(...)\n"+src.split('local function dispatch()')[0]+"""
 local c=textutils.unserialize(disk['/fusion-rtu.cfg'])
