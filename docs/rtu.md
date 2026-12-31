@@ -101,3 +101,11 @@ In `rtu setup` select Coolant management alone or alongside the other functions.
 Below 40% the inlet opens. At 60% it closes. In between, it keeps its previous state, starting closed. Both thresholds are adjustable. The display reports the requested valve state, with LOW at 10% or less and HIGH at 90% or more. Allow room for water already in transit.
 
 The loop runs locally without a main heartbeat. Invalid tank readings close the inlet and raise SENSOR FAULT. Removing the Ender Modem stops the RTU. A powered-off computer can release HIGH and reopen a direct pipe.
+
+### Optional overflow dump
+
+Enable Overflow dump in Functions to add a separate drain to Coolant management. Use a dedicated tank valve and a redstone-sensitive extraction pipe leading to a fluid sink. Keep this branch separate from the supply and return. Choose its side and polarity on the Overflow dump page. Verify both pipes stop with `rtu test` before connecting the sink.
+
+The dump opens at 90% and closes at 70% by default. Set the dump stop at or above the top-up cutoff. Only one branch can be requested open at a time. A sensor fault requests both closed. After recovery the dump stays closed until the opening threshold is reached again.
+
+Limit extraction so the tank cannot empty between half-second polls. Direct HIGH = OFF wiring can drain the tank if computer power is lost. For shutdown protection use an external inverter on the dump and choose HIGH = ON in setup so a missing computer signal blocks extraction.

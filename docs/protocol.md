@@ -14,3 +14,5 @@ Data fields are amp, cube, ampJ, ampMaxJ, cubeJ, cubeMaxJ, state, control, link,
 Disabled sensors omit their energy fields. Optional laserSide and dtSide identify enabled outputs. laserInverted and dtInverted report whether HIGH blocks flow. Commands use logical enable values regardless of wiring.
 
 Coolant management adds tank ID `tank`, percentage `waterPct` (absent on fault), requested inlet state `waterOpen`, thresholds `waterLow` and `waterHigh`, and `waterAlarm` (empty, LOW, HIGH or SENSOR FAULT). Control is local and independent of charger hold and D-T leases.
+
+With overflow control enabled, status includes `dumpOpen` (requested state), `dumpStart` and `dumpStop` (percentages). The RTU controls the dump locally.

@@ -355,5 +355,34 @@ events={check(false,'LOW',50),check(false,'FILLING',60),check(true,'CLOSED',50),
  check(true,'SENSOR FAULT',20,nil,false),check(true,'SENSOR FAULT',95),check(true,'HIGH',5),check(false,'LOW')}
 exec()
 assert(count==10 and outputs.bottom,tostring(count)..' '..lastPrint)
+disk['/fusion-rtu.cfg']=nil
+amount=50
+wizard({6,'n',3,6,'n','n',1,'n',1,4,'n',4,'n','s'},{'test01','50','70'})
+assert(lastPrint:find('Saved DISARMED'),lastPrint)
+assert(outputs.bottom and outputs.right)
+answers={'ARM'}
+exec('arm')
+local set=redstone.setOutput
+redstone.setOutput=function(side,value)
+ set(side,value)
+ assert(outputs.bottom or outputs.right,'Both pipes open')
+end
+count=0
+local function step(level,state)
+ return function()
+  assert(visible(state) and outputs.right==(state~='DUMPING') and outputs.bottom==(state~='FILLING'),state)
+  count=count+1
+  if not level then return 'terminate' end
+  amount=level
+  return tick(now+3)
+ end
+end
+events={step(90,'CLOSED'),step(80,'DUMPING'),step(70,'DUMPING'),step(30,'CLOSED'),
+ step(99,'FILLING'),step(10,'DUMPING'),step(95,'FILLING'),step(-1,'DUMPING'),
+ step(80,'SENSOR FAULT'),step(95,'CLOSED'),step(nil,'DUMPING')}
+exec()
+assert(count==11 and outputs.bottom and outputs.right,tostring(count)..' '..lastPrint)
+
 """)
 print('PASS: freshwater wizard, local deadband, alarms, disconnect, wrong fluid, unformed tank and cleanup')
+print('PASS: overflow thresholds, interlock, sensor fault, recovery and termination')

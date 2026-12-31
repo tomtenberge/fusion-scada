@@ -166,12 +166,16 @@ local function common()
 end
 local function validate(c)
   assert(c.amp or c.cube or c.dt or c.tank,"No function configured. Run rtu setup.")
-  for _,side in pairs({c.laser,c.dt,c.waterSide}) do
+  for _,side in pairs({c.laser,c.dt,c.waterSide,c.dumpSide}) do
     assert(validSide(side) and side~=c.modem and side~=c.wired,"Invalid output side")
   end
   if c.tank then
     assert(c.waterSide and c.waterSide~=c.laser and c.waterSide~=c.dt,"Use a separate freshwater side")
     assert(c.waterLow>0 and c.waterLow<c.waterHigh and c.waterHigh<=100,"Invalid water thresholds")
+  end
+  if c.dumpSide then
+    assert(c.tank and c.dumpSide~=c.waterSide and c.dumpSide~=c.laser and c.dumpSide~=c.dt,"Use a separate dump side")
+    assert(c.waterHigh<=c.dumpStop and c.dumpStop<c.dumpStart and c.dumpStart<=100,"Invalid dump thresholds")
   end
   if c.laser then
     assert(c.laser~=c.dt and c.amp,"Check laser settings")
@@ -179,8 +183,11 @@ local function validate(c)
     assert(c.reserve and c.reserve>=0 and c.reserve<95,"Invalid reserve")
   end
 end
-local function outputs(c,l,d,fill)
-  if c.tank then redstone.setOutput(c.waterSide,(fill==true)~=(c.waterInvert==true)) end
+local function outputs(c,l,d,fill,dump)
+  -- Close the opposite branch before opening either pipe.
+  if c.dumpSide and not dump then redstone.setOutput(c.dumpSide,c.dumpInvert==true) end
+  if c.tank then redstone.setOutput(c.waterSide,(fill==true and not dump)~=(c.waterInvert==true)) end
+  if c.dumpSide and dump then redstone.setOutput(c.dumpSide,c.dumpInvert~=true) end
   if c.laser then redstone.setOutput(c.laser,l~=(c.laserInvert==true)) end
   if c.dt then redstone.setOutput(c.dt,d~=(c.dtInvert==true)) end
 end
@@ -229,6 +236,8 @@ local function setup(old)
   local c={}
   for k,v in pairs(old or {}) do c[k]=v end
   local laser,dt=c.laser~=nil,c.dt~=nil
+  local drain,drainInv=c.dumpSide~=nil,c.dumpInvert~=false
+  c.dumpStart,c.dumpStop=c.dumpStart or 90,c.dumpStop or 70
   local water,wInv=c.tank~=nil,c.waterInvert~=false
   c.waterLow,c.waterHigh=c.waterLow or 40,c.waterHigh or 60
   local amp,cube=c.amp~=nil,c.cube~=nil
@@ -238,7 +247,7 @@ local function setup(old)
   c.system,c.unit,c.channel=c.system or "Island",c.unit or "R1",c.channel or 42420
   c.low,c.high,c.reserve=c.low or 1200,c.high or 1250,c.reserve or 20
   local page,focus,msg,pass=1,1,"",nil
-  local titles={"Functions","Network","Equipment","Outputs","Review"}
+  local titles={"Functions","Network","Equipment","Outputs","Overflow dump","Review"}
   local function line(y,s,fg,bg)
     term.setCursorPos(1,y)
     term.setBackgroundColor(bg or colors.black)
@@ -286,10 +295,14 @@ local function setup(old)
     if water then
       f.tank,f.waterSide,f.waterInvert=c.tank,c.waterSide,wInv
       f.waterLow,f.waterHigh=c.waterLow,c.waterHigh
+      if drain then
+        f.dumpSide,f.dumpInvert=c.dumpSide,drainInv
+        f.dumpStart,f.dumpStop=c.dumpStart,c.dumpStop
+      end
       waterLevel(f)
     end
     validate(f)
-    for _,side in pairs({f.laser,f.dt,f.waterSide}) do
+    for _,side in pairs({f.laser,f.dt,f.waterSide,f.dumpSide}) do
       assert(not peripheral.hasType(side,"modem"),"Modem conflict. Change output side.")
     end
     sample(f)
@@ -297,10 +310,10 @@ local function setup(old)
     outputs(f,false,false)
   end
   local function nextPage(step)
-    page=page+step
-    if page==3 and not needWired() then page=page+step end
-    if page==4 and not laser and not dt and not water then page=page+step end
-    if page==3 and not needWired() then page=page+step end
+    repeat
+      page=page+step
+    until not ((page==3 and not needWired()) or (page==4 and not laser and not dt and not water)
+      or (page==5 and not (water and drain)))
     focus=1
   end
   while true do
@@ -348,7 +361,8 @@ local function setup(old)
       end)
       toggle("Energy Cube readings",cube,function() cube=not cube end)
       toggle("D-T valve control",dt,function() dt=not dt end)
-      toggle("Coolant management",water,function() water=not water end)
+      toggle("Coolant management",water,function() water=not water; if not water then drain=false end end)
+      toggle("Overflow dump",drain,function() drain=not drain; water=water or drain end)
       hint="Select any combination. D-T is independent."
     elseif page==2 then
       field("System ID","system","id")
@@ -390,6 +404,19 @@ local function setup(old)
         field("Close at %","waterHigh")
         hint="Freshwater inlet only. Leave returns open."
       end
+    elseif page==5 then
+      local free={}
+      for _,side in ipairs(sides) do
+        if not peripheral.hasType(side,"modem") and side~=c.waterSide
+          and not (laser and side==c.laser) and not (dt and side==c.dt) then
+          table.insert(free,side)
+        end
+      end
+      pick("Dump side","dumpSide",free)
+      row("Dump invert",polarity(drainInv),function() drainInv=not drainInv end)
+      field("Open at %","dumpStart")
+      field("Close at %","dumpStop")
+      hint="Limit drain flow. Power loss may open pipe."
     else
       row("System / reactor",c.system.." / "..c.unit)
       row("Ender / channel",c.modem.." / "..c.channel)
@@ -404,21 +431,25 @@ local function setup(old)
       if dt then row("D-T "..c.dt,polarity(dInv)) end
       if water then
         row("Top-up "..c.waterSide,polarity(wInv))
-        row("Water band %",c.waterLow.." / "..c.waterHigh)
+        if drain then
+          row("Dump "..c.dumpSide,polarity(drainInv).." "..c.dumpStart.." -> "..c.dumpStop.."%")
+        else
+          row("Water band %",c.waterLow.." / "..c.waterHigh)
+        end
       end
       row("Save disarmed","SAVE",finish)
-      hint=(laser and lInv or dt and dInv or water and wInv) and "Power loss can reopen direct connections!" or "Outputs stay off until armed."
+      hint=(laser and lInv or dt and dInv or water and wInv or drain and drainInv) and "Power loss can reopen direct connections!" or "Outputs stay off until armed."
       focus=#rows
     end
     clearUI()
-    line(1,"  FUSION  /  RTU SETUP                  "..page.." of 5",colors.white,colors.blue)
+    line(1,"  FUSION  /  RTU SETUP                  "..page.." of "..#titles,colors.white,colors.blue)
     line(3,"  "..titles[page],colors.cyan)
     for i,r in ipairs(rows) do
       line(4+i,("  %-22s%s"):format(r.label,r.value),focus==i and colors.black or colors.white,focus==i and colors.cyan or colors.gray)
     end
     line(h-2," "..(msg~="" and msg or hint),msg~="" and colors.red or colors.yellow)
     line(h-1," Click or arrows + Enter to change",colors.lightGray)
-    line(h,"  Q Cancel       B Back         "..(page==5 and "S Save" or "N Next"),colors.white,colors.blue)
+    line(h,"  Q Cancel       B Back         "..(page==#titles and "S Save" or "N Next"),colors.white,colors.blue)
     local ev,k,x,y
     repeat ev,k,x,y=os.pullEvent() until ev=="key" or ev=="mouse_click" or ev=="peripheral_detach" or ev=="peripheral"
     local action
@@ -431,7 +462,7 @@ local function setup(old)
       elseif k==keys.enter then action="edit"
       elseif k==keys.q then action="quit"
       elseif k==keys.b then action="back"
-      elseif k==(page==5 and keys.s or keys.n) then action="next" end
+      elseif k==(page==#titles and keys.s or keys.n) then action="next" end
     end
     if action=="quit" then clearUI(); print("Cancelled. Settings unchanged.");return end
     if action then
@@ -439,7 +470,7 @@ local function setup(old)
       local saved=false
       local ok,err=pcall(function()
         if action=="back" then if page>1 then nextPage(-1) end
-        elseif page==5 then finish();saved=true
+        elseif page==#titles then finish();saved=true
         elseif action=="edit" then rows[focus].action()
         else
           if page==1 then assert(laser or amp or cube or dt or water,"Select at least one function")
@@ -463,6 +494,11 @@ local function setup(old)
             assert(not (dt and laser and c.dt==c.laser),"Use separate sides")
             assert(not laser or c.low>0 and c.low<c.high,"Start must be positive and below stop")
             assert(not (laser and cube) or c.reserve<95,"Reserve must be below 95%")
+          elseif page==5 then
+            local side=c.dumpSide
+            assert(validSide(side) and not peripheral.hasType(side,"modem"),"Select dump side")
+            assert(side~=c.waterSide and not (laser and side==c.laser or dt and side==c.dt),"Use separate sides")
+            assert(c.waterHigh<=c.dumpStop and c.dumpStop<c.dumpStart and c.dumpStart<=100,"Need fill stop <= dump stop < open <= 100")
           end
           nextPage(1)
         end
@@ -520,7 +556,7 @@ local function display(c,s,remote)
   if s.dtSide then add("D-T      "..s.dt) end
   if s.tank then
     local level=s.waterPct and ("%.1f%%"):format(s.waterPct) or "--"
-    add("Water    "..level.."  "..(s.waterOpen and "FILLING" or "CLOSED").."  "..s.waterAlarm)
+    add("Water    "..level.."  "..(s.dumpOpen and "DUMPING" or s.waterOpen and "FILLING" or "CLOSED").."  "..s.waterAlarm)
   end
   add("Link     "..s.link)
   add("")
@@ -567,7 +603,7 @@ end
 local function run(c)
   local boot=tostring(os.epoch("utc")).."-"..os.getComputerID()
   local seq,challenge,expires=0,nil,0
-  local fill=false
+  local fill,dump=false,false
   local charge,blocked,off=false,false,fs.exists("/fusion-hold")
   local lease,lastMain=0,-100
   local s,link={},false
@@ -599,11 +635,17 @@ local function run(c)
       if not valid or not c.armed then fill=false
       elseif pct<c.waterLow then fill=true
       elseif pct>=c.waterHigh then fill=false end
+      if c.dumpSide then
+        if not valid or not c.armed or pct<=c.dumpStop then dump=false
+        elseif pct>=c.dumpStart then dump=true end
+        if dump then fill=false end
+        s.dumpOpen,s.dumpStart,s.dumpStop=dump,c.dumpStart,c.dumpStop
+      end
       s.tank,s.waterPct,s.waterOpen=c.tank,valid and pct or nil,fill
       s.waterLow,s.waterHigh=c.waterLow,c.waterHigh
       s.waterAlarm=not valid and "SENSOR FAULT" or pct<=10 and "LOW" or pct>=90 and "HIGH" or ""
     end
-    outputs(c,charge,dt,fill)
+    outputs(c,charge,dt,fill,dump)
     s.laserEnable=charge
     s.dt=not c.dt and "DISABLED" or dt and "OPEN REQUEST" or "CLOSE REQUEST"
     s.link=not link and "NO MODEM" or now-lastMain<7 and "ONLINE" or "LOCAL ONLY"
@@ -758,6 +800,7 @@ local function main()
   end
 end
 local function stop(c)
+  if c.dumpSide then pcall(redstone.setOutput,c.dumpSide,c.dumpInvert==true) end
   if c.tank then pcall(redstone.setOutput,c.waterSide,c.waterInvert==true) end
   if c.laser then pcall(redstone.setOutput,c.laser,c.laserInvert==true) end
   if c.dt then pcall(redstone.setOutput,c.dt,c.dtInvert==true) end
@@ -813,6 +856,7 @@ local function dispatch()
     if c.amp then print("Amplifier "..c.amp) end
     if c.cube then print("Cube "..c.cube) end
     if c.tank then
+      if c.dumpSide then print("Dump "..c.dumpSide.." OFF = "..(c.dumpInvert and "HIGH" or "LOW")) end
       print("Top-up "..c.waterSide.." OFF = "..(c.waterInvert and "HIGH" or "LOW"))
       print(("%s %.1f%%"):format(c.tank,waterLevel(c)))
     end
