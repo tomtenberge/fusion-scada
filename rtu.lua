@@ -119,10 +119,11 @@ local function requireEnder(side)
 end
 local function devices(side)
   assert(modemType(side)=="wired","Connect a wired modem for local equipment.")
-  local r={amp={},cube={}}
+  local r={amp={},cube={},tank={}}
   for _,n in ipairs(peripheral.call(side,"getNamesRemote")) do
     local m={}
     for _,v in ipairs(peripheral.call(side,"getMethodsRemote",n) or {}) do m[v]=true end
+    if m.getTankCapacity and m.getChemicalTankCapacity and m.getStored then table.insert(r.tank,n) end
     if m.getEnergy and m.getMaxEnergy then
       if m.getMaxThreshold and m.getDelay then table.insert(r.amp,n)
       elseif m.getChargeItem and m.getDischargeItem then table.insert(r.cube,n) end
@@ -164,9 +165,13 @@ local function common()
   return c
 end
 local function validate(c)
-  assert(c.amp or c.cube or c.dt,"No function configured. Run rtu setup.")
-  for _,side in pairs({c.laser,c.dt}) do
+  assert(c.amp or c.cube or c.dt or c.tank,"No function configured. Run rtu setup.")
+  for _,side in pairs({c.laser,c.dt,c.waterSide}) do
     assert(validSide(side) and side~=c.modem and side~=c.wired,"Invalid output side")
+  end
+  if c.tank then
+    assert(c.waterSide and c.waterSide~=c.laser and c.waterSide~=c.dt,"Use a separate freshwater side")
+    assert(c.waterLow>0 and c.waterLow<c.waterHigh and c.waterHigh<=100,"Invalid water thresholds")
   end
   if c.laser then
     assert(c.laser~=c.dt and c.amp,"Check laser settings")
@@ -174,9 +179,22 @@ local function validate(c)
     assert(c.reserve and c.reserve>=0 and c.reserve<95,"Invalid reserve")
   end
 end
-local function outputs(c,l,d)
+local function outputs(c,l,d,fill)
+  if c.tank then redstone.setOutput(c.waterSide,(fill==true)~=(c.waterInvert==true)) end
   if c.laser then redstone.setOutput(c.laser,l~=(c.laserInvert==true)) end
   if c.dt then redstone.setOutput(c.dt,d~=(c.dtInvert==true)) end
+end
+local function waterLevel(c)
+  local function get(method)
+    return peripheral.call(c.wired,"callRemote",c.tank,method)
+  end
+  assert(get("isFormed")==true,"Tank unformed")
+  local capacity,fluid=get("getTankCapacity"),get("getStored")
+  assert(type(capacity)=="number" and capacity>0 and type(fluid)=="table","Tank unavailable")
+  local amount=fluid.amount
+  assert(type(amount)=="number" and amount>=0 and amount<=capacity,"Invalid tank reading")
+  assert(amount==0 or fluid.name=="minecraft:water","Tank contains another fluid")
+  return 100*amount/capacity
 end
 local function sample(c)
   if not c.amp and not c.cube then return {} end
@@ -211,6 +229,8 @@ local function setup(old)
   local c={}
   for k,v in pairs(old or {}) do c[k]=v end
   local laser,dt=c.laser~=nil,c.dt~=nil
+  local water,wInv=c.tank~=nil,c.waterInvert~=false
+  c.waterLow,c.waterHigh=c.waterLow or 40,c.waterHigh or 60
   local amp,cube=c.amp~=nil,c.cube~=nil
   local lInv,dInv=not laser or c.laserInvert==true,not dt or c.dtInvert==true
   local confirm=false
@@ -232,7 +252,7 @@ local function setup(old)
   local function keepKey()
     return c.key and originalSystem==c.system and originalUnit==c.unit
   end
-  local function needWired() return amp or cube or laser end
+  local function needWired() return amp or cube or laser or water end
   local function modemList()
     local m=modems()
     if #m.wireless==0 then error("Ender Modem missing. Attach one for SCADA communication.",0) end
@@ -263,8 +283,13 @@ local function setup(old)
       assert(f.laser,"Select laser side")
     end
     if dt then f.dt,f.dtInvert=c.dt,dInv; assert(f.dt,"Select D-T side") end
+    if water then
+      f.tank,f.waterSide,f.waterInvert=c.tank,c.waterSide,wInv
+      f.waterLow,f.waterHigh=c.waterLow,c.waterHigh
+      waterLevel(f)
+    end
     validate(f)
-    for _,side in pairs({f.laser,f.dt}) do
+    for _,side in pairs({f.laser,f.dt,f.waterSide}) do
       assert(not peripheral.hasType(side,"modem"),"Modem conflict. Change output side.")
     end
     sample(f)
@@ -274,7 +299,7 @@ local function setup(old)
   local function nextPage(step)
     page=page+step
     if page==3 and not needWired() then page=page+step end
-    if page==4 and not laser and not dt then page=page+step end
+    if page==4 and not laser and not dt and not water then page=page+step end
     if page==3 and not needWired() then page=page+step end
     focus=1
   end
@@ -323,6 +348,7 @@ local function setup(old)
       end)
       toggle("Energy Cube readings",cube,function() cube=not cube end)
       toggle("D-T valve control",dt,function() dt=not dt end)
+      toggle("Coolant management",water,function() water=not water end)
       hint="Select any combination. D-T is independent."
     elseif page==2 then
       field("System ID","system","id")
@@ -331,20 +357,21 @@ local function setup(old)
       field("Channel","channel")
       pick("Ender Modem side","modem",m.wireless,function() confirm=false end)
       toggle("Confirm Ender Modem",confirm,function() confirm=not confirm end)
-      if needWired() then pick("Wired modem side","wired",m.wired,function() c.amp,c.cube=nil,nil end) end
+      if needWired() then pick("Wired modem side","wired",m.wired,function() c.amp,c.cube,c.tank=nil,nil,nil end) end
       hint="Verify Ender type on the indicated side."
     elseif page==3 then
       local ok,dev=pcall(devices,c.wired)
-      if not ok then dev={amp={},cube={}} end
+      if not ok then dev={amp={},cube={},tank={}} end
       if amp or laser then pick("Laser Amplifier","amp",dev.amp) end
       if cube then pick("Energy Cube","cube",dev.cube) end
+      if water then pick("Dynamic Tank","tank",dev.tank) end
       row("Scan again","Refresh",function() end)
       hint="Only equipment on the wired modem is listed."
     elseif page==4 then
       local function output(label,k,other,inv,flip)
         local list={}
         for _,side in ipairs(sides) do
-          if side~=other and not peripheral.hasType(side,"modem") then table.insert(list,side) end
+          if side~=other and not (water and k~="waterSide" and side==c.waterSide) and not (k=="waterSide" and dt and side==c.dt) and not peripheral.hasType(side,"modem") then table.insert(list,side) end
         end
         pick(label.." side",k,list)
         row(label.." invert",polarity(inv),flip)
@@ -357,6 +384,12 @@ local function setup(old)
       end
       if dt then output("D-T","dt",laser and c.laser,dInv,function() dInv=not dInv end) end
       hint="Direct Mekanism cable or tube: HIGH = OFF."
+      if water then
+        output("Top-up","waterSide",laser and c.laser,wInv,function() wInv=not wInv end)
+        field("Open below %","waterLow")
+        field("Close at %","waterHigh")
+        hint="Freshwater inlet only. Leave returns open."
+      end
     else
       row("System / reactor",c.system.." / "..c.unit)
       row("Ender / channel",c.modem.." / "..c.channel)
@@ -369,8 +402,12 @@ local function setup(old)
         if cube then row("Cube reserve",c.reserve.."%") end
       end
       if dt then row("D-T "..c.dt,polarity(dInv)) end
+      if water then
+        row("Top-up "..c.waterSide,polarity(wInv))
+        row("Water band %",c.waterLow.." / "..c.waterHigh)
+      end
       row("Save disarmed","SAVE",finish)
-      hint=(laser and lInv or dt and dInv) and "Power loss can reopen direct connections!" or "Outputs stay off until armed."
+      hint=(laser and lInv or dt and dInv or water and wInv) and "Power loss can reopen direct connections!" or "Outputs stay off until armed."
       focus=#rows
     end
     clearUI()
@@ -405,7 +442,7 @@ local function setup(old)
         elseif page==5 then finish();saved=true
         elseif action=="edit" then rows[focus].action()
         else
-          if page==1 then assert(laser or amp or cube or dt,"Select at least one function")
+          if page==1 then assert(laser or amp or cube or dt or water,"Select at least one function")
           elseif page==2 then
             assert(confirm and has(m.wireless,c.modem),"Confirm the Ender Modem side")
             assert(pass or keepKey(),"Enter the shared passphrase")
@@ -414,7 +451,13 @@ local function setup(old)
             local dev=devices(c.wired)
             assert(not (amp or laser) or has(dev.amp,c.amp),"Select a connected amplifier")
             assert(not cube or has(dev.cube,c.cube),"Select a connected cube")
+            assert(not water or has(dev.tank,c.tank),"Select a connected Dynamic Tank")
           elseif page==4 then
+            if water then
+              assert(validSide(c.waterSide) and not peripheral.hasType(c.waterSide,"modem"),"Select top-up side")
+              assert(not (laser and c.waterSide==c.laser or dt and c.waterSide==c.dt),"Use separate sides")
+              assert(c.waterLow>0 and c.waterLow<c.waterHigh and c.waterHigh<=100,"Use 0 < open < close <= 100")
+            end
             assert(not laser or (validSide(c.laser) and not peripheral.hasType(c.laser,"modem")),"Select laser side")
             assert(not dt or (validSide(c.dt) and not peripheral.hasType(c.dt,"modem")),"Select D-T side")
             assert(not (dt and laser and c.dt==c.laser),"Use separate sides")
@@ -466,7 +509,7 @@ local function display(c,s,remote)
   if s.cube then
     add(s.cubeJ and ("Battery  %5.1f%%   %.1f MJ"):format(100*s.cubeJ/s.cubeMaxJ,s.cubeJ/1e6) or "Battery  --")
   end
-  if s.amp or s.cube then add("") end
+  if not s.tank and (s.amp or s.cube) then add("") end
   add("RTU      "..(s.armed and "ARMED" or "DISARMED"))
   if s.laserSide then
     add("Charger  "..s.state)
@@ -475,6 +518,10 @@ local function display(c,s,remote)
     add("Alarm    SENSOR FAULT")
   end
   if s.dtSide then add("D-T      "..s.dt) end
+  if s.tank then
+    local level=s.waterPct and ("%.1f%%"):format(s.waterPct) or "--"
+    add("Water    "..level.."  "..(s.waterOpen and "FILLING" or "CLOSED").."  "..s.waterAlarm)
+  end
   add("Link     "..s.link)
   add("")
   local controls={}
@@ -520,6 +567,7 @@ end
 local function run(c)
   local boot=tostring(os.epoch("utc")).."-"..os.getComputerID()
   local seq,challenge,expires=0,nil,0
+  local fill=false
   local charge,blocked,off=false,false,fs.exists("/fusion-hold")
   local lease,lastMain=0,-100
   local s,link={},false
@@ -546,7 +594,16 @@ local function run(c)
       s.state=blocked and "BATTERY RESERVE" or charge and "CHARGING" or s.ampJ>=c.high*1e6 and "AT TARGET" or "STANDBY"
     end
     local dt=c.dt~=nil and c.armed and now<lease and link and ok
-    outputs(c,charge,dt)
+    if c.tank then
+      local valid,pct=pcall(waterLevel,c)
+      if not valid or not c.armed then fill=false
+      elseif pct<c.waterLow then fill=true
+      elseif pct>=c.waterHigh then fill=false end
+      s.tank,s.waterPct,s.waterOpen=c.tank,valid and pct or nil,fill
+      s.waterLow,s.waterHigh=c.waterLow,c.waterHigh
+      s.waterAlarm=not valid and "SENSOR FAULT" or pct<=10 and "LOW" or pct>=90 and "HIGH" or ""
+    end
+    outputs(c,charge,dt,fill)
     s.laserEnable=charge
     s.dt=not c.dt and "DISABLED" or dt and "OPEN REQUEST" or "CLOSE REQUEST"
     s.link=not link and "NO MODEM" or now-lastMain<7 and "ONLINE" or "LOCAL ONLY"
@@ -701,6 +758,7 @@ local function main()
   end
 end
 local function stop(c)
+  if c.tank then pcall(redstone.setOutput,c.waterSide,c.waterInvert==true) end
   if c.laser then pcall(redstone.setOutput,c.laser,c.laserInvert==true) end
   if c.dt then pcall(redstone.setOutput,c.dt,c.dtInvert==true) end
 end
@@ -745,7 +803,7 @@ local function dispatch()
   validate(c)
   if mode=="autostart" then enableBoot();return end
   if mode~="disarm" then
-    assert((not (c.amp or c.cube) or validSide(c.wired)) and validSide(c.modem) and c.wired~=c.modem,
+    assert((not (c.amp or c.cube or c.tank) or validSide(c.wired)) and validSide(c.modem) and c.wired~=c.modem,
       "Modem settings changed. Run rtu setup again.")
     requireEnder(c.modem)
   end
@@ -754,6 +812,10 @@ local function dispatch()
     print("Wired "..(c.wired or "none").." / Ender "..c.modem)
     if c.amp then print("Amplifier "..c.amp) end
     if c.cube then print("Cube "..c.cube) end
+    if c.tank then
+      print("Top-up "..c.waterSide.." OFF = "..(c.waterInvert and "HIGH" or "LOW"))
+      print(("%s %.1f%%"):format(c.tank,waterLevel(c)))
+    end
     print(textutils.serialize(sample(c)))
     if c.laser then print("Laser "..c.laser.." OFF = "..(c.laserInvert and "HIGH" or "LOW")) end
     if c.dt then print("D-T "..c.dt.." OFF = "..(c.dtInvert and "HIGH" or "LOW")) end
@@ -762,6 +824,7 @@ local function dispatch()
   if mode=="arm" or mode=="disarm" then
     if mode=="arm" then
       sample(c)
+      if c.tank then waterLevel(c) end
       print("Verify configured OFF levels with rtu test.")
       if c.laser then print("Amplifier: HIGH, no redstone input.") end
       assert(ask("Type ARM to confirm")=="ARM","Cancelled")

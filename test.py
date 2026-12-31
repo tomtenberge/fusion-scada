@@ -318,3 +318,42 @@ exec()
 assert(mode=='HIGH' and lastPrint=='Cancelled.')
 """)
 print('PASS: wired fire confirmation, cancel, expiry, disarmed, lost charge, single discharge and interruption')
+
+lua.execute("""
+disk['/fusion-rtu.cfg']=nil
+local prev=peripheral.call
+local amount,fluid,formed=0,'minecraft:water',true
+peripheral.call=function(n,m,id,method,...)
+ if n=='left' then
+  if m=='getNamesRemote' then return {'tank_1'} end
+  if m=='getMethodsRemote' then return {'getTankCapacity','getChemicalTankCapacity','getStored','isFormed'} end
+  if id=='tank_1' then
+   if amount==-1 then error('disconnected') end
+   if method=='isFormed' then return formed end
+   if method=='getStored' then return {amount=amount,name=fluid} end
+   if method=='getTankCapacity' then return 100 end
+  end
+ end
+ return prev(n,m,id,method,...)
+end
+wizard({5,'n',3,6,'n','n',1,'n','s'},{'test01'})
+assert(lastPrint:find('Saved DISARMED'),lastPrint)
+answers={'ARM'}
+exec('arm')
+local count=0
+local function check(high,label,nextAmount,nextFluid,nextFormed)
+ return function()
+  assert(outputs.bottom==high and visible(label),label)
+  count=count+1
+  amount,fluid,formed=nextAmount,nextFluid or 'minecraft:water',nextFormed~=false
+  if not nextAmount then return 'terminate' end
+  return tick(now+3)
+ end
+end
+events={check(false,'LOW',50),check(false,'FILLING',60),check(true,'CLOSED',50),
+ check(true,'LOCAL ONLY',39),check(false,'FILLING',-1),check(true,'SENSOR FAULT',30,'minecraft:lava'),
+ check(true,'SENSOR FAULT',20,nil,false),check(true,'SENSOR FAULT',95),check(true,'HIGH',5),check(false,'LOW')}
+exec()
+assert(count==10 and outputs.bottom,tostring(count)..' '..lastPrint)
+""")
+print('PASS: freshwater wizard, local deadband, alarms, disconnect, wrong fluid, unformed tank and cleanup')

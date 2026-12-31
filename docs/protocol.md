@@ -12,3 +12,5 @@ Payloads share version=1, system and unit. The RTU broadcasts kind='status', id,
 Data fields are amp, cube, ampJ, ampMaxJ, cubeJ, cubeMaxJ, state, control, link, armed, laserEnable, dt, lowMJ, highMJ, reservePct. Energy values are omitted on sensor failure. Output flags report commands, not measured physical flow. Use only one controlling main per unit.
 
 Disabled sensors omit their energy fields. Optional laserSide and dtSide identify enabled outputs. laserInverted and dtInverted report whether HIGH blocks flow. Commands use logical enable values regardless of wiring.
+
+Coolant management adds tank ID `tank`, percentage `waterPct` (absent on fault), requested inlet state `waterOpen`, thresholds `waterLow` and `waterHigh`, and `waterAlarm` (empty, LOW, HIGH or SENSOR FAULT). Control is local and independent of charger hold and D-T leases.

@@ -91,3 +91,13 @@ Only the local RTU running screen offers FIRE, and only with automatic laser cha
 4. The RTU briefly changes amplifier redstone mode to DISABLED (ignore redstone) for 0.1 seconds and restores HIGH. It checks for a drop of at least 1 GJ. This indicates discharge, not confirmed ignition. Check the reactor itself.
 
 This is a timed mode change, not an atomic single-shot API. A disconnect or computer shutdown during that interval can leave redstone control disabled. Stop the laser supply and verify HIGH manually before recharging if the operation is interrupted. Never feed an unrelated redstone signal into the amplifier in HIGH mode.
+
+## Coolant management
+
+Connect an activated wired modem on the Dynamic Valve to the RTU wired network. Fit an Ender Modem to the computer. Put a redstone-sensitive Mechanical Pipe on the selected side of the computer, on the freshwater branch only. Keep the turbine return and reactor supply independent.
+
+In `rtu setup` select Coolant management alone or alongside the other functions. Choose the tank and a free output side. Leave inversion enabled for a direct pipe. Save, run `rtu test` and confirm HIGH actually blocks freshwater. Run `rtu arm` and then `rtu`. Give a dedicated water RTU its own unit ID.
+
+Below 40% the inlet opens. At 60% it closes. In between, it keeps its previous state, starting closed. Both thresholds are adjustable. The display reports the requested valve state, with LOW at 10% or less and HIGH at 90% or more. Allow room for water already in transit.
+
+The loop runs locally without a main heartbeat. Invalid tank readings close the inlet and raise SENSOR FAULT. Removing the Ender Modem stops the RTU. A powered-off computer can release HIGH and reopen a direct pipe.
